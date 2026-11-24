@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.screenframes/
+*.vsix
+.DS_Store

@@ -1,0 +1,308 @@
+{
+  "name": "screenframes",
+  "displayName": "ScreenFrames",
+  "description": "Record code & Markdown walkthroughs with initial source, timestamped diffs, and microphone audio for downstream rendering",
+  "version": "0.1.0",
+  "publisher": "screenframes",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tviber/screenframes.git"
+  },
+  "bugs": {
+    "url": "https://github.com/tviber/screenframes/issues"
+  },
+  "homepage": "https://github.com/tviber/screenframes#readme",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Education"
+  ],
+  "keywords": [
+    "recording",
+    "code walkthrough",
+    "diff",
+    "markdown",
+    "audio",
+    "highlight.js",
+    "video"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "screenframes.startRecording",
+        "title": "ScreenFrames: Start Recording",
+        "icon": "$(record)"
+      },
+      {
+        "command": "screenframes.stopRecording",
+        "title": "ScreenFrames: Stop Recording",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "screenframes.toggleRecording",
+        "title": "ScreenFrames: Toggle Recording"
+      },
+      {
+        "command": "screenframes.addMarker",
+        "title": "ScreenFrames: Add Marker / Chapter",
+        "icon": "$(bookmark)"
+      },
+      {
+        "command": "screenframes.selectAudioDevice",
+        "title": "ScreenFrames: Select Microphone",
+        "icon": "$(mic)"
+      },
+      {
+        "command": "screenframes.openPreview",
+        "title": "ScreenFrames: Preview Recording",
+        "icon": "$(play)"
+      },
+      {
+        "command": "screenframes.exportDiffFrames",
+        "title": "ScreenFrames: Export Diff Frames (for hljs / Video)",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "screenframes.openRecordingJson",
+        "title": "ScreenFrames: Open recording.json",
+        "icon": "$(json)"
+      },
+      {
+        "command": "screenframes.openRecordingsFolder",
+        "title": "ScreenFrames: Open Recordings Folder",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "screenframes.revealRecording",
+        "title": "ScreenFrames: Reveal in OS File Manager",
+        "icon": "$(folder)"
+      },
+      {
+        "command": "screenframes.deleteRecording",
+        "title": "ScreenFrames: Delete Recording",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "screenframes.refreshRecordings",
+        "title": "ScreenFrames: Refresh Recordings",
+        "icon": "$(refresh)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "screenframes.addMarker",
+        "key": "ctrl+alt+m",
+        "mac": "cmd+alt+m",
+        "when": "screenframes.isRecording"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "screenframes",
+          "title": "ScreenFrames",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "screenframes": [
+        {
+          "id": "screenframes.recordings",
+          "name": "Recordings"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "screenframes.recordings",
+        "contents": "No recordings found yet.\nRecord code or Markdown walkthroughs with timestamped diffs and microphone audio.\n[Start Recording](command:screenframes.startRecording)\n[Select Microphone](command:screenframes.selectAudioDevice)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "screenframes.startRecording",
+          "when": "view == screenframes.recordings && !screenframes.isRecording",
+          "group": "navigation@1"
+        },
+        {
+          "command": "screenframes.stopRecording",
+          "when": "view == screenframes.recordings && screenframes.isRecording",
+          "group": "navigation@1"
+        },
+        {
+          "command": "screenframes.selectAudioDevice",
+          "when": "view == screenframes.recordings",
+          "group": "navigation@2"
+        },
+        {
+          "command": "screenframes.refreshRecordings",
+          "when": "view == screenframes.recordings",
+          "group": "navigation@3"
+        },
+        {
+          "command": "screenframes.openRecordingsFolder",
+          "when": "view == screenframes.recordings",
+          "group": "secondary@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "screenframes.openPreview",
+          "when": "view == screenframes.recordings && viewItem == recording",
+          "group": "inline@1"
+        },
+        {
+          "command": "screenframes.exportDiffFrames",
+          "when": "view == screenframes.recordings && viewItem == recording",
+          "group": "1_export@1"
+        },
+        {
+          "command": "screenframes.openRecordingJson",
+          "when": "view == screenframes.recordings && viewItem == recording",
+          "group": "1_export@2"
+        },
+        {
+          "command": "screenframes.revealRecording",
+          "when": "view == screenframes.recordings && viewItem == recording",
+          "group": "2_manage@1"
+        },
+        {
+          "command": "screenframes.deleteRecording",
+          "when": "view == screenframes.recordings && viewItem == recording",
+          "group": "2_manage@2"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "screenframes.openPreview",
+          "when": "resourceFilename == recording.json",
+          "group": "screenframes@1"
+        },
+        {
+          "command": "screenframes.exportDiffFrames",
+          "when": "resourceFilename == recording.json",
+          "group": "screenframes@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "ScreenFrames",
+      "properties": {
+        "screenframes.outputDir": {
+          "type": "string",
+          "default": ".screenframes",
+          "description": "Directory where recording sessions are saved (relative to workspace root, or absolute path)."
+        },
+        "screenframes.recordingScope": {
+          "type": "string",
+          "enum": [
+            "visited",
+            "activeFileOnly"
+          ],
+          "default": "visited",
+          "enumDescriptions": [
+            "Record the initial file plus any trackable file you switch to or edit during the session.",
+            "Only record the file that was active when recording started."
+          ],
+          "description": "Scope of files tracked during a recording session."
+        },
+        "screenframes.recordAudio": {
+          "type": "boolean",
+          "default": true,
+          "description": "Record synchronized microphone audio using FFmpeg."
+        },
+        "screenframes.ffmpegPath": {
+          "type": "string",
+          "default": "",
+          "description": "Custom path to the ffmpeg executable. Leave empty to auto-detect on PATH and standard locations."
+        },
+        "screenframes.audioDevice": {
+          "type": "string",
+          "default": "default",
+          "description": "Microphone device identifier or index for FFmpeg ('default' uses the system default microphone)."
+        },
+        "screenframes.audioFormat": {
+          "type": "string",
+          "enum": [
+            "wav",
+            "m4a",
+            "ogg",
+            "mp3"
+          ],
+          "default": "wav",
+          "description": "Audio file format saved alongside recording.json."
+        },
+        "screenframes.audioSampleRate": {
+          "type": "number",
+          "enum": [
+            16000,
+            44100,
+            48000
+          ],
+          "default": 48000,
+          "description": "Audio sample rate in Hz."
+        },
+        "screenframes.audioChannels": {
+          "type": "number",
+          "enum": [
+            1,
+            2
+          ],
+          "default": 1,
+          "description": "Number of audio channels (1 = mono, 2 = stereo)."
+        },
+        "screenframes.recordSelections": {
+          "type": "boolean",
+          "default": true,
+          "description": "Record cursor positions and text selection ranges with timestamps."
+        },
+        "screenframes.recordViewport": {
+          "type": "boolean",
+          "default": true,
+          "description": "Record visible editor line ranges (scrolling) with timestamps."
+        },
+        "screenframes.autoExportDiffFrames": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically generate frames.json (grouped diff keyframes for highlight.js / video rendering) when stopping a recording."
+        },
+        "screenframes.diffFrameIdleGapMs": {
+          "type": "number",
+          "default": 800,
+          "minimum": 100,
+          "description": "Idle pause threshold in milliseconds used to group consecutive edits into a single DiffFrame."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "vscode:prepublish": "npm run build",
+    "package": "vsce package --no-dependencies --allow-missing-repository"
+  },
+  "dependencies": {
+    "diff": "^7.0.0",
+    "highlight.js": "^11.10.0"
+  },
+  "devDependencies": {
+    "@types/diff": "^7.0.0",
+    "@types/node": "^20.17.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.2.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}
