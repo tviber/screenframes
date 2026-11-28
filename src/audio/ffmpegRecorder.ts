@@ -28,6 +28,7 @@ export class FfmpegAudioRecorder implements IAudioRecorder {
   private lastOutTimeUs = 0;
   private stderrLines: string[] = [];
   private exitPromise: Promise<{ code: number | null; signal: NodeJS.Signals | null }> | null = null;
+  private stopping = false;
   private aborted = false;
 
   constructor(config: AudioRecorderConfig, platform: NodeJS.Platform = process.platform) {
@@ -54,6 +55,7 @@ export class FfmpegAudioRecorder implements IAudioRecorder {
     });
 
     this.spawnPerfNow = performance.now();
+    this.stopping = false;
     this.aborted = false;
 
     const proc = spawn(this.config.ffmpegPath, args, {
@@ -118,6 +120,13 @@ export class FfmpegAudioRecorder implements IAudioRecorder {
                   `FFmpeg exited early during startup (code=${code ?? 'null'}, signal=${signal ?? 'null'}). ${this.formatStderrHint()}`
                 )
               );
+            } else if (!this.stopping && !this.aborted) {
+              const hint = this.formatStderrHint();
+              this.config.onUnexpectedExit?.(
+                new Error(
+                  `FFmpeg stopped unexpectedly during recording (code=${code ?? 'null'}, signal=${signal ?? 'null'}).${hint ? ` ${hint}` : ''}`
+                )
+              );
             }
           });
         }
@@ -179,6 +188,7 @@ export class FfmpegAudioRecorder implements IAudioRecorder {
   }
 
   async stop(): Promise<AudioStopResult> {
+    this.stopping = true;
     const proc = this.proc;
     const exitPromise = this.exitPromise;
 
@@ -244,6 +254,7 @@ export class FfmpegAudioRecorder implements IAudioRecorder {
   }
 
   async abort(): Promise<void> {
+    this.stopping = true;
     this.aborted = true;
     const proc = this.proc;
     const exitPromise = this.exitPromise;

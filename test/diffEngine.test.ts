@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { buildDiffFrames } from '../src/core/diffEngine';
+import {
+  buildDiffFrames,
+  formatFrameUnifiedDiff,
+  getFramePreviousContent
+} from '../src/core/diffEngine';
 import { mapLanguageIdToHljs } from '../src/core/languageMap';
 import { SCHEMA_VERSION, type RecordingDocument } from '../src/core/types';
 
@@ -14,7 +18,7 @@ function makeBaseRecording(): RecordingDocument {
     editor: {
       name: 'Visual Studio Code',
       version: '1.90.0',
-      extensionVersion: '0.1.0',
+      extensionVersion: '0.0.1',
       platform: 'darwin'
     },
     initialActiveFileId: 'file-1',
@@ -177,11 +181,13 @@ describe('diffEngine and languageMap', () => {
     const f1 = doc.frames[1];
     expect(f1.hljsLanguage).toBe('typescript');
     expect(f1.removedLineCount).toBe(1);
-    expect(f1.changedLineNumbers.modified).toEqual([2, 3]);
-    expect(f1.changedLineNumbers.added).toEqual([]);
-    expect(f1.unifiedDiff).toContain('-const b = 2;');
-    expect(f1.unifiedDiff).toContain('+const b = 20;');
-    expect(f1.unifiedDiff).toContain('+const c = 3;');
+    expect(f1.changedLineNumbers.modified).toEqual([2]);
+    expect(f1.changedLineNumbers.added).toEqual([3]);
+    expect(getFramePreviousContent(f1)).toBe('const a = 1;\nconst b = 2;\n');
+    const unified = formatFrameUnifiedDiff(f1);
+    expect(unified).toContain('-const b = 2;');
+    expect(unified).toContain('+const b = 20;');
+    expect(unified).toContain('+const c = 3;');
 
     // Frame 2 (save at t=1700): pure insertion of line 4
     const f2 = doc.frames[2];

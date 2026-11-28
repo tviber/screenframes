@@ -5,11 +5,12 @@
 ```text
 .screenframes/20261124-160512_app-ts/
 ├── recording.json   # 完整无损录制数据（初始源码、时间戳事件流、音轨元数据）
-├── frames.json      # 面向 highlight.js / 视频渲染的分组 Diff 关键帧（可选自动导出）
+├── meta.json        # 轻量录制摘要（供列表视图快速加载）
+├── frames.json      # 面向 highlight.js / 视频渲染的分组 Diff 关键帧
 └── audio.wav        # 同步麦克风音轨（wav / m4a / ogg / mp3，无音频录制时不存在）
 ```
 
-对应的 JSON Schema 文件位于 [recording.schema.json](./schema/recording.schema.json) 与 [frames.schema.json](./schema/frames.schema.json)。
+TypeScript 类型定义以 [src/core/types.ts](./src/core/types.ts) 为唯一事实来源。
 
 ---
 
@@ -103,7 +104,7 @@
 
 ## 2. `frames.json` 结构（面向 `hljs` / 视频帧渲染）
 
-连续打字会产生大量细碎的 `doc.change` 事件。`frames.json` 按停顿间隔（默认 `diffFrameIdleGapMs = 800` ms）、保存、切文件与打点将事件合并成结构化的视觉关键帧（`DiffFrame`）。
+连续打字会产生大量细碎的 `doc.change` 事件。`frames.json` 按停顿间隔（默认 `diffFrameIdleGapMs = 800` ms）、保存、切文件与打点将事件合并成结构化的视觉关键帧（`DiffFrame`）。为控制文件体积，`frames.json` 不冗余存储 `previousContent` 与 `unifiedDiff`，需要时可通过 `dist/core.mjs` 中的 `getFramePreviousContent(frame)` 与 `formatFrameUnifiedDiff(frame)` 按需派生。
 
 ### `DiffFrame` 字段
 
@@ -118,8 +119,6 @@
 | `fileId` / `path` | `string` | 当前展示文件 ID 与路径 |
 | `languageId` / `hljsLanguage` | `string` | VS Code 语言与对应的 `highlight.js` 语言名 |
 | `content` | `string` | 该帧完整源码文本 |
-| `previousContent` | `string` | 上一帧同文件源码文本（`initial` 帧等于 `content`） |
-| `unifiedDiff` | `string` | 标准 Unified Diff 文本（可直接用 `hljs.highlight(unifiedDiff, { language: 'diff' })`） |
 | `lines` | `DiffLine[]` | 逐行结构化 diff：`{ type: "context" \| "added" \| "removed", oldLineNumber, newLineNumber, text }` |
 | `changedLineNumbers` | `{ added: number[], modified: number[] }` | 当前 `content` 中新增与修改的 1-based 行号（可直接高亮整行背景） |
 | `removedLineCount` | `number` | 本帧删除行数 |
@@ -129,7 +128,7 @@
 
 ## 3. 下游使用 `highlight.js` 生成画面的建议流程
 
-1. 读取 `frames.json`（或使用 `recording.json` 自定义合并粒度）。
-2. 对每一帧的 `frame.content` 使用 `hljs.highlight(frame.content, { language: frame.hljsLanguage }).value` 做整文件语法高亮，再按行切分并保持跨行 `<span>` 标签闭合（详见 [render-hljs-frames.mjs](./examples/render-hljs-frames.mjs)）。
+1. 构建 `dist/core.mjs`（`npm run build`），读取 `frames.json`（或用 `buildDiffFrames` 从 `recording.json` 自定义合并粒度）。
+2. 调用 `highlightLinesHtml(frame.content, frame.hljsLanguage)` 做整文件语法高亮并按行闭合跨行 `<span>` 标签（详见 [render-hljs-frames.mjs](./examples/render-hljs-frames.mjs)）。
 3. 结合 `frame.changedLineNumbers.added` / `modified` 为高亮代码行叠加绿色/蓝色高亮条，或结合 `frame.lines` 渲染带 `-` 删除行的行内 Diff 画面。
 4. 依据 `frame.t` 与 `frame.durationMs` 渲染成图片序列 / Web 动画 / Remotion / Puppeteer 帧，最后用 FFmpeg 将画面序列与 `audio.wav`（按 `audio.startOffsetMs` 偏移）合成为 MP4 视频。

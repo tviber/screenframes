@@ -15,6 +15,7 @@ export interface AudioRecorderConfig {
   sampleRate: number;
   channels: number;
   outputPath: string;
+  onUnexpectedExit?: (error: Error) => void;
 }
 
 export interface AudioStartInfo {

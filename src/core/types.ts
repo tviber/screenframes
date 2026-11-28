@@ -193,8 +193,6 @@ export interface DiffFrame {
   languageId: string;
   hljsLanguage: string;
   content: string;
-  previousContent: string;
-  unifiedDiff: string;
   lines: DiffLine[];
   /** 1-based line numbers in `content` */
   changedLineNumbers: {

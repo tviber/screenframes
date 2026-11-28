@@ -1,16 +1,12 @@
 #!/usr/bin/env node
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { createTwoFilesPatch, diffLines } from 'diff';
-import hljs from 'highlight.js';
-
-function escapeHtml(text) {
-  return String(text)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+import {
+  buildDiffFrames,
+  escapeHtml,
+  getFramePreviousContent,
+  highlightLinesHtml
+} from '../dist/core.mjs';
 
 function formatTimeMs(ms) {
   const clamped = Math.max(0, ms);
@@ -21,214 +17,9 @@ function formatTimeMs(ms) {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
 }
 
-function highlightLinesHtml(code, language) {
-  let highlighted;
-  if (language && language !== 'plaintext' && hljs.getLanguage(language)) {
-    highlighted = hljs.highlight(code, { language, ignoreIllegals: true }).value;
-  } else {
-    highlighted = escapeHtml(code);
-  }
-
-  const lines = [];
-  const openSpans = [];
-  let current = '';
-
-  for (let i = 0; i < highlighted.length; i++) {
-    const ch = highlighted[i];
-    if (ch === '\n') {
-      lines.push(current + '</span>'.repeat(openSpans.length));
-      current = openSpans.join('');
-      continue;
-    }
-    if (ch === '<') {
-      const closeIdx = highlighted.indexOf('>', i);
-      if (closeIdx !== -1) {
-        const tag = highlighted.slice(i, closeIdx + 1);
-        if (tag.startsWith('</span')) {
-          if (openSpans.length > 0) openSpans.pop();
-        } else if (tag.startsWith('<span') && !tag.endsWith('/>')) {
-          openSpans.push(tag);
-        }
-        current += tag;
-        i = closeIdx;
-        continue;
-      }
-    }
-    current += ch;
-  }
-
-  lines.push(current + '</span>'.repeat(openSpans.length));
-  return lines;
-}
-
-function splitChangeLines(value) {
-  const normalized = value.replace(/\r\n/g, '\n');
-  const lines = normalized.split('\n');
-  if (lines.length > 0 && lines[lines.length - 1] === '') {
-    lines.pop();
-  }
-  return lines;
-}
-
-function applyTextChanges(content, changes) {
-  let next = content;
-  for (const c of changes) {
-    next = next.slice(0, c.rangeOffset) + c.text + next.slice(c.rangeOffset + c.rangeLength);
-  }
-  return next;
-}
-
-function fallbackBuildDiffFrames(recording, idleGapMs = 800) {
-  const contents = {};
-  const lastEmitted = {};
-  for (const [id, file] of Object.entries(recording.files)) {
-    contents[id] = file.initialContent;
-    lastEmitted[id] = file.initialContent;
-  }
-
-  const frames = [];
-  let activeFileId = recording.initialActiveFileId;
-  let pending = null;
-
-  const emitFrame = (t, reason, fileId, markerLabel) => {
-    const recFile = recording.files[fileId];
-    if (!recFile) return;
-    const content = contents[fileId] ?? '';
-    const previousContent = reason === 'initial' ? content : (lastEmitted[fileId] ?? '');
-    lastEmitted[fileId] = content;
-
-    const lines = [];
-    const added = [];
-    const modified = [];
-    let removedLineCount = 0;
-
-    if (reason === 'initial') {
-      const rawLines = splitChangeLines(content.endsWith('\n') ? content : `${content}\n`);
-      for (let i = 0; i < rawLines.length; i++) {
-        lines.push({
-          type: 'context',
-          oldLineNumber: i + 1,
-          newLineNumber: i + 1,
-          text: rawLines[i]
-        });
-      }
-    } else {
-      let oldLine = 1;
-      let newLine = 1;
-      let sawRemoved = false;
-      for (const part of diffLines(previousContent, content)) {
-        const partLines = splitChangeLines(part.value);
-        if (part.removed) {
-          for (const text of partLines) {
-            lines.push({ type: 'removed', oldLineNumber: oldLine++, newLineNumber: null, text });
-            removedLineCount++;
-          }
-          sawRemoved = true;
-        } else if (part.added) {
-          for (const text of partLines) {
-            lines.push({ type: 'added', oldLineNumber: null, newLineNumber: newLine, text });
-            if (sawRemoved) modified.push(newLine);
-            else added.push(newLine);
-            newLine++;
-          }
-          sawRemoved = false;
-        } else {
-          for (const text of partLines) {
-            lines.push({ type: 'context', oldLineNumber: oldLine++, newLineNumber: newLine++, text });
-          }
-          sawRemoved = false;
-        }
-      }
-    }
-
-    frames.push({
-      index: frames.length,
-      t,
-      endT: t,
-      durationMs: 0,
-      reason,
-      ...(markerLabel ? { markerLabel } : {}),
-      fileId,
-      path: recFile.path,
-      languageId: recFile.languageId,
-      hljsLanguage: recFile.hljsLanguage,
-      content,
-      previousContent,
-      unifiedDiff:
-        reason === 'initial' || previousContent === content
-          ? ''
-          : createTwoFilesPatch(recFile.path, recFile.path, previousContent, content),
-      lines,
-      changedLineNumbers: { added, modified },
-      removedLineCount,
-      selections: [],
-      visibleRanges: []
-    });
-  };
-
-  const flushPending = () => {
-    if (!pending) return;
-    const p = pending;
-    pending = null;
-    emitFrame(p.lastEditT, 'edit', p.fileId);
-  };
-
-  if (activeFileId && recording.files[activeFileId]) {
-    emitFrame(0, 'initial', activeFileId);
-  }
-
-  for (const event of recording.events) {
-    if (event.type === 'doc.change') {
-      if (pending && (pending.fileId !== event.fileId || event.t - pending.lastEditT >= idleGapMs)) {
-        flushPending();
-      }
-      contents[event.fileId] = applyTextChanges(contents[event.fileId] ?? '', event.changes);
-      pending = { fileId: event.fileId, lastEditT: event.t };
-    } else if (event.type === 'editor.active') {
-      if (event.fileId !== activeFileId) {
-        flushPending();
-        activeFileId = event.fileId;
-        if (event.fileId) emitFrame(event.t, 'file-switch', event.fileId);
-      }
-    } else if (event.type === 'doc.save') {
-      if (pending && (pending.fileId !== event.fileId || event.t - pending.lastEditT >= idleGapMs)) {
-        flushPending();
-      }
-      if (pending && pending.fileId === event.fileId) pending = null;
-      emitFrame(event.t, 'save', event.fileId);
-    } else if (event.type === 'marker') {
-      const target = event.fileId ?? activeFileId;
-      if (pending && (pending.fileId !== target || event.t - pending.lastEditT >= idleGapMs)) {
-        flushPending();
-      }
-      if (pending && pending.fileId === target) pending = null;
-      if (target) emitFrame(event.t, 'marker', target, event.label);
-    }
-  }
-  flushPending();
-
-  const totalDuration = Math.max(recording.durationMs, frames.length ? frames[frames.length - 1].t : 0);
-  for (let i = 0; i < frames.length; i++) {
-    const endT = i < frames.length - 1 ? frames[i + 1].t : totalDuration;
-    frames[i].endT = endT;
-    frames[i].durationMs = Math.max(0, endT - frames[i].t);
-  }
-
-  return {
-    schemaVersion: '1.0.0',
-    recordingId: recording.id,
-    title: recording.title,
-    durationMs: totalDuration,
-    idleGapMs,
-    ...(recording.audio ? { audio: recording.audio } : {}),
-    markers: recording.markers ?? [],
-    frames
-  };
-}
-
 function renderFrameCard(frame) {
   const currHtml = highlightLinesHtml(frame.content, frame.hljsLanguage);
-  const prevHtml = highlightLinesHtml(frame.previousContent, frame.hljsLanguage);
+  const prevHtml = highlightLinesHtml(getFramePreviousContent(frame), frame.hljsLanguage);
   const modifiedSet = new Set(frame.changedLineNumbers.modified);
 
   const rows = frame.lines
@@ -303,7 +94,7 @@ async function main() {
   } catch {
     const recordingJsonPath = path.join(resolvedDir, 'recording.json');
     const recordingDoc = JSON.parse(await fs.readFile(recordingJsonPath, 'utf8'));
-    framesDoc = fallbackBuildDiffFrames(recordingDoc);
+    framesDoc = buildDiffFrames(recordingDoc);
   }
 
   let audioHtml = '';

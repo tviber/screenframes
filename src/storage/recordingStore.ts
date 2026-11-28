@@ -20,6 +20,19 @@ export interface RecordingSummaryItem {
   audioPath?: string;
 }
 
+interface RecordingMetaFile {
+  id: string;
+  title: string;
+  createdAt: string;
+  durationMs: number;
+  fileCount: number;
+  markerCount: number;
+  eventCount: number;
+  verifiedReplay: boolean;
+  audioFile?: string;
+  audioFormat?: AudioFormat;
+}
+
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
@@ -36,9 +49,6 @@ function sanitizeSlug(titleHint: string): string {
   return normalized || 'session';
 }
 
-/**
- * Resolves the root recordings directory from configuration, workspace root, or fallback storage.
- */
 export function resolveOutputDir(
   configuredOutputDir: string,
   workspaceRoot?: string,
@@ -57,24 +67,15 @@ export function resolveOutputDir(
   return path.resolve(os.tmpdir(), 'screenframes-recordings');
 }
 
-/**
- * Creates a readable, filesystem-safe folder name such as `20261124-160512_app-ts`.
- */
 export function createRecordingFolderName(date: Date, titleHint: string): string {
-  const stamp = [
-    date.getFullYear(),
-    pad2(date.getMonth() + 1),
-    pad2(date.getDate())
-  ].join('') +
+  const stamp =
+    [date.getFullYear(), pad2(date.getMonth() + 1), pad2(date.getDate())].join('') +
     '-' +
     [pad2(date.getHours()), pad2(date.getMinutes()), pad2(date.getSeconds())].join('');
 
   return `${stamp}_${sanitizeSlug(titleHint)}`;
 }
 
-/**
- * Creates a unique recording subdirectory under `outputDir` and returns its absolute path.
- */
 export async function ensureUniqueRecordingDir(
   outputDir: string,
   folderName: string
@@ -102,12 +103,29 @@ async function writeJsonAtomic(filePath: string, data: unknown): Promise<void> {
   await fs.rename(tmpPath, filePath);
 }
 
+function buildMetaFromRecording(doc: RecordingDocument): RecordingMetaFile {
+  return {
+    id: doc.id,
+    title: doc.title,
+    createdAt: doc.createdAt,
+    durationMs: doc.durationMs ?? 0,
+    fileCount: doc.stats?.fileCount ?? Object.keys(doc.files).length,
+    markerCount: doc.stats?.markerCount ?? doc.markers?.length ?? 0,
+    eventCount: doc.stats?.eventCount ?? doc.events.length,
+    verifiedReplay: doc.stats?.verifiedReplay ?? false,
+    ...(doc.audio?.file ? { audioFile: doc.audio.file } : {}),
+    ...(doc.audio?.format ? { audioFormat: doc.audio.format } : {})
+  };
+}
+
 export async function writeRecordingAtomic(
   recordingDir: string,
   doc: RecordingDocument
 ): Promise<string> {
   const filePath = path.join(recordingDir, 'recording.json');
   await writeJsonAtomic(filePath, doc);
+  // Sidecar metadata lets the sidebar list recordings without parsing full event streams
+  await writeJsonAtomic(path.join(recordingDir, 'meta.json'), buildMetaFromRecording(doc));
   return filePath;
 }
 
@@ -157,6 +175,31 @@ export async function loadDiffFramesIfExists(
   }
 }
 
+async function readMetaOrFallback(
+  recordingDir: string,
+  recordingJsonPath: string
+): Promise<RecordingMetaFile | undefined> {
+  const metaPath = path.join(recordingDir, 'meta.json');
+  if (await exists(metaPath)) {
+    try {
+      const raw = await fs.readFile(metaPath, 'utf8');
+      const parsed = JSON.parse(raw) as RecordingMetaFile;
+      if (parsed && typeof parsed === 'object' && typeof parsed.title === 'string') {
+        return parsed;
+      }
+    } catch {
+      // Fall back to recording.json if meta.json is corrupt
+    }
+  }
+
+  try {
+    const doc = await loadRecording(recordingJsonPath);
+    return buildMetaFromRecording(doc);
+  } catch {
+    return undefined;
+  }
+}
+
 export async function listRecordings(outputDir: string): Promise<RecordingSummaryItem[]> {
   let entries;
   try {
@@ -177,38 +220,38 @@ export async function listRecordings(outputDir: string): Promise<RecordingSummar
       continue;
     }
 
-    try {
-      const doc = await loadRecording(recordingJsonPath);
-      const framesCandidate = path.join(recordingDir, 'frames.json');
-      const hasFrames = await exists(framesCandidate);
-
-      let audioPath: string | undefined;
-      if (doc.audio?.file) {
-        const candidateAudio = path.join(recordingDir, doc.audio.file);
-        if (await exists(candidateAudio)) {
-          audioPath = candidateAudio;
-        }
-      }
-
-      items.push({
-        id: doc.id || entry.name,
-        title: doc.title || entry.name,
-        createdAt: doc.createdAt || '',
-        durationMs: doc.durationMs ?? 0,
-        fileCount: doc.stats?.fileCount ?? Object.keys(doc.files).length,
-        markerCount: doc.stats?.markerCount ?? doc.markers?.length ?? 0,
-        eventCount: doc.stats?.eventCount ?? doc.events.length,
-        verifiedReplay: doc.stats?.verifiedReplay ?? false,
-        hasAudio: Boolean(audioPath),
-        audioFormat: doc.audio?.format,
-        recordingDir,
-        recordingJsonPath,
-        ...(hasFrames ? { framesJsonPath: framesCandidate } : {}),
-        ...(audioPath ? { audioPath } : {})
-      });
-    } catch {
-      // Ignore corrupt or unrelated directories
+    const meta = await readMetaOrFallback(recordingDir, recordingJsonPath);
+    if (!meta) {
+      continue;
     }
+
+    const framesCandidate = path.join(recordingDir, 'frames.json');
+    const hasFrames = await exists(framesCandidate);
+
+    let audioPath: string | undefined;
+    if (meta.audioFile) {
+      const candidateAudio = path.join(recordingDir, meta.audioFile);
+      if (await exists(candidateAudio)) {
+        audioPath = candidateAudio;
+      }
+    }
+
+    items.push({
+      id: meta.id || entry.name,
+      title: meta.title || entry.name,
+      createdAt: meta.createdAt || '',
+      durationMs: meta.durationMs ?? 0,
+      fileCount: meta.fileCount ?? 0,
+      markerCount: meta.markerCount ?? 0,
+      eventCount: meta.eventCount ?? 0,
+      verifiedReplay: meta.verifiedReplay ?? false,
+      hasAudio: Boolean(audioPath),
+      audioFormat: meta.audioFormat,
+      recordingDir,
+      recordingJsonPath,
+      ...(hasFrames ? { framesJsonPath: framesCandidate } : {}),
+      ...(audioPath ? { audioPath } : {})
+    });
   }
 
   items.sort((a, b) => {
