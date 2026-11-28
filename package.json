@@ -3,7 +3,7 @@
   "displayName": "ScreenFrames",
   "description": "Record code & Markdown walkthroughs with initial source, timestamped diffs, and microphone audio for downstream rendering",
   "version": "0.1.0",
-  "publisher": "screenframes",
+  "publisher": "naiij",
   "license": "MIT",
   "repository": {
     "type": "git",
