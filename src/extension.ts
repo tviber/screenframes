@@ -189,6 +189,11 @@ export function activate(context: vscode.ExtensionContext): void {
 
   updateStatusBar(recorder.getStatusSnapshot());
   const statusSub = recorder.onDidChangeStatus(updateStatusBar);
+  const audioErrorSub = recorder.onDidAudioError((err) => {
+    void vscode.window.showWarningMessage(
+      `ScreenFrames microphone capture stopped unexpectedly (code recording continues): ${err.message}`
+    );
+  });
 
   const startRecording = async (): Promise<void> => {
     if (recorder.getState() !== 'idle') {
@@ -240,7 +245,7 @@ export function activate(context: vscode.ExtensionContext): void {
         outputDir,
         workspaceName: folder?.name,
         workspaceRoot: folder?.uri.fsPath,
-        extensionVersion: String(context.extension.packageJSON.version ?? '0.1.0'),
+        extensionVersion: String(context.extension.packageJSON.version ?? '0.0.2'),
         ffmpegPath
       });
       void vscode.window.setStatusBarMessage(
@@ -297,6 +302,7 @@ export function activate(context: vscode.ExtensionContext): void {
     recordStatusItem,
     markerStatusItem,
     statusSub,
+    audioErrorSub,
     vscode.commands.registerCommand('screenframes.startRecording', startRecording),
     vscode.commands.registerCommand('screenframes.stopRecording', stopRecording),
     vscode.commands.registerCommand('screenframes.toggleRecording', async () => {

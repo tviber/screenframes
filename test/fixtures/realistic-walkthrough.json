@@ -1,0 +1,168 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "20261128-170000_parser-ts",
+  "title": "parser.ts",
+  "createdAt": "2026-11-28T09:00:00.000Z",
+  "durationMs": 8200,
+  "workspaceName": "demo-repo",
+  "recordingScope": "visited",
+  "editor": {
+    "name": "Visual Studio Code",
+    "version": "1.95.0",
+    "extensionVersion": "0.0.1",
+    "platform": "darwin"
+  },
+  "audio": {
+    "file": "audio.wav",
+    "format": "wav",
+    "codec": "pcm_s16le",
+    "sampleRate": 48000,
+    "channels": 1,
+    "device": "default",
+    "durationMs": 8150,
+    "startOffsetMs": 40
+  },
+  "initialActiveFileId": "file-1",
+  "files": {
+    "file-1": {
+      "fileId": "file-1",
+      "path": "src/parser.ts",
+      "uri": "file:///demo-repo/src/parser.ts",
+      "languageId": "typescript",
+      "hljsLanguage": "typescript",
+      "eol": "\n",
+      "capturedAtMs": 0,
+      "initialContent": "export function greet(name: string) {\n  return `Hello, ${name}`;\n}\n",
+      "initialSha256": "fixture-init-1",
+      "initialLineCount": 4
+    },
+    "file-2": {
+      "fileId": "file-2",
+      "path": "README.md",
+      "uri": "file:///demo-repo/README.md",
+      "languageId": "markdown",
+      "hljsLanguage": "markdown",
+      "eol": "\n",
+      "capturedAtMs": 5000,
+      "initialContent": "# Demo\n",
+      "initialSha256": "fixture-init-2",
+      "initialLineCount": 2
+    }
+  },
+  "markers": [
+    {
+      "t": 3400,
+      "label": "添加中文与 Emoji 支持",
+      "fileId": "file-1",
+      "line": 1
+    }
+  ],
+  "events": [
+    {
+      "seq": 0,
+      "t": 0,
+      "type": "editor.selection",
+      "fileId": "file-1",
+      "selections": [
+        { "anchor": { "line": 1, "character": 10 }, "active": { "line": 1, "character": 10 } }
+      ]
+    },
+    {
+      "seq": 1,
+      "t": 0,
+      "type": "editor.viewport",
+      "fileId": "file-1",
+      "visibleRanges": [{ "startLine": 0, "endLine": 20 }]
+    },
+    {
+      "seq": 2,
+      "t": 600,
+      "type": "doc.change",
+      "fileId": "file-1",
+      "changes": [
+        {
+          "range": { "start": { "line": 1, "character": 10 }, "end": { "line": 1, "character": 15 } },
+          "rangeOffset": 48,
+          "rangeLength": 5,
+          "text": "你好 👋"
+        }
+      ]
+    },
+    {
+      "seq": 3,
+      "t": 900,
+      "type": "doc.change",
+      "fileId": "file-1",
+      "changes": [
+        {
+          "range": { "start": { "line": 1, "character": 15 }, "end": { "line": 1, "character": 15 } },
+          "rangeOffset": 53,
+          "rangeLength": 0,
+          "text": "!"
+        }
+      ]
+    },
+    {
+      "seq": 4,
+      "t": 2100,
+      "type": "doc.change",
+      "fileId": "file-1",
+      "reason": "undo",
+      "changes": [
+        {
+          "range": { "start": { "line": 1, "character": 15 }, "end": { "line": 1, "character": 16 } },
+          "rangeOffset": 53,
+          "rangeLength": 1,
+          "text": ""
+        }
+      ]
+    },
+    {
+      "seq": 5,
+      "t": 3400,
+      "type": "marker",
+      "label": "添加中文与 Emoji 支持",
+      "fileId": "file-1",
+      "line": 1
+    },
+    {
+      "seq": 6,
+      "t": 3800,
+      "type": "doc.save",
+      "fileId": "file-1"
+    },
+    {
+      "seq": 7,
+      "t": 5000,
+      "type": "doc.open",
+      "fileId": "file-2"
+    },
+    {
+      "seq": 8,
+      "t": 5000,
+      "type": "editor.active",
+      "fileId": "file-2"
+    },
+    {
+      "seq": 9,
+      "t": 5600,
+      "type": "doc.change",
+      "fileId": "file-2",
+      "changes": [
+        {
+          "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 0 } },
+          "rangeOffset": 7,
+          "rangeLength": 0,
+          "text": "\n支持中文与多文件讲解。\n"
+        }
+      ]
+    }
+  ],
+  "stats": {
+    "eventCount": 10,
+    "changeEventCount": 4,
+    "fileCount": 2,
+    "markerCount": 1,
+    "verifiedReplay": true
+  }
+}

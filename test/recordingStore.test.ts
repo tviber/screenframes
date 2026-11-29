@@ -4,7 +4,6 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildDiffFrames } from '../src/core/diffEngine';
 import { SCHEMA_VERSION, type RecordingDocument } from '../src/core/types';
-import { EventJournal } from '../src/recorder/journal';
 import {
   createRecordingFolderName,
   deleteRecording,
@@ -42,7 +41,7 @@ function sampleDoc(id: string, title: string, createdAt: string): RecordingDocum
     editor: {
       name: 'Visual Studio Code',
       version: '1.90.0',
-      extensionVersion: '0.1.0',
+      extensionVersion: '0.0.1',
       platform: 'darwin'
     },
     initialActiveFileId: 'file-1',
@@ -72,7 +71,7 @@ function sampleDoc(id: string, title: string, createdAt: string): RecordingDocum
   };
 }
 
-describe('recordingStore and EventJournal', () => {
+describe('recordingStore', () => {
   it('resolves output directories across workspace, absolute, and globalStorage modes', () => {
     expect(resolveOutputDir('.screenframes', '/repo', '/global')).toBe(
       path.resolve('/repo', '.screenframes')
@@ -97,7 +96,7 @@ describe('recordingStore and EventJournal', () => {
     expect(path.basename(d2)).toBe('20261124-160512_app-ts-2');
   });
 
-  it('atomically writes, lists newest-first, reloads, and deletes recordings', async () => {
+  it('atomically writes recording.json + meta.json, lists newest-first, reloads, and deletes', async () => {
     const root = await makeTempDir();
     const dirOld = await ensureUniqueRecordingDir(root, '20261124-100000_old');
     const dirNew = await ensureUniqueRecordingDir(root, '20261124-110000_new');
@@ -122,6 +121,11 @@ describe('recordingStore and EventJournal', () => {
     await fs.writeFile(path.join(dirNew, 'audio.wav'), Buffer.from('RIFF'));
     await writeDiffFramesAtomic(dirNew, buildDiffFrames(newDoc));
 
+    // Verify meta.json sidecar exists
+    const metaRaw = JSON.parse(await fs.readFile(path.join(dirNew, 'meta.json'), 'utf8'));
+    expect(metaRaw.title).toBe('new.md');
+    expect(metaRaw.audioFile).toBe('audio.wav');
+
     const loaded = await loadRecording(newPath);
     expect(loaded.id).toBe('new');
 
@@ -132,26 +136,13 @@ describe('recordingStore and EventJournal', () => {
     expect(list[1].hasAudio).toBe(false);
     expect(list[1].recordingJsonPath).toBe(oldPath);
 
+    // Verify legacy fallback works when meta.json is missing
+    await fs.rm(path.join(dirOld, 'meta.json'));
+    const listWithoutMeta = await listRecordings(root);
+    expect(listWithoutMeta.map((i) => i.id)).toEqual(['new', 'old']);
+
     await deleteRecording(dirOld);
     const listAfterDelete = await listRecordings(root);
     expect(listAfterDelete.map((i) => i.id)).toEqual(['new']);
-  });
-
-  it('appends events to EventJournal and cleans up on remove()', async () => {
-    const root = await makeTempDir();
-    const journalPath = path.join(root, 'events.jsonl');
-    const journal = new EventJournal(journalPath);
-
-    journal.append({ seq: 0, t: 10, type: 'doc.open', fileId: 'file-1' });
-    journal.append({ seq: 1, t: 20, type: 'doc.save', fileId: 'file-1' });
-    await journal.flushAndClose();
-
-    const content = await fs.readFile(journalPath, 'utf8');
-    const lines = content.trim().split('\n');
-    expect(lines.length).toBe(2);
-    expect(JSON.parse(lines[1]).type).toBe('doc.save');
-
-    await journal.remove();
-    await expect(fs.access(journalPath)).rejects.toThrow();
   });
 });

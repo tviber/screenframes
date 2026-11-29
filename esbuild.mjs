@@ -33,6 +33,17 @@ async function main() {
     logLevel: 'info'
   });
 
+  const coreCtx = await esbuild.context({
+    entryPoints: ['src/core/index.ts'],
+    outfile: 'dist/core.mjs',
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    sourcemap: true,
+    target: 'node18',
+    logLevel: 'info'
+  });
+
   const webviewCtx = await esbuild.context({
     entryPoints: ['src/webview/player/main.ts'],
     outfile: 'dist/webview/player.js',
@@ -46,11 +57,11 @@ async function main() {
   });
 
   if (isWatch) {
-    await Promise.all([extensionCtx.watch(), webviewCtx.watch()]);
+    await Promise.all([extensionCtx.watch(), coreCtx.watch(), webviewCtx.watch()]);
     console.log('[esbuild] Watching for changes...');
   } else {
-    await Promise.all([extensionCtx.rebuild(), webviewCtx.rebuild()]);
-    await Promise.all([extensionCtx.dispose(), webviewCtx.dispose()]);
+    await Promise.all([extensionCtx.rebuild(), coreCtx.rebuild(), webviewCtx.rebuild()]);
+    await Promise.all([extensionCtx.dispose(), coreCtx.dispose(), webviewCtx.dispose()]);
   }
 }
 

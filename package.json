@@ -2,7 +2,7 @@
   "name": "screenframes",
   "displayName": "ScreenFrames",
   "description": "Record code & Markdown walkthroughs with initial source, timestamped diffs, and microphone audio for downstream rendering",
-  "version": "0.1.0",
+  "version": "0.0.2",
   "publisher": "naiij",
   "license": "MIT",
   "repository": {
@@ -30,9 +30,6 @@
     "video"
   ],
   "main": "./dist/extension.js",
-  "activationEvents": [
-    "onStartupFinished"
-  ],
   "contributes": {
     "commands": [
       {
@@ -240,40 +237,6 @@
           ],
           "default": "wav",
           "description": "Audio file format saved alongside recording.json."
-        },
-        "screenframes.audioSampleRate": {
-          "type": "number",
-          "enum": [
-            16000,
-            44100,
-            48000
-          ],
-          "default": 48000,
-          "description": "Audio sample rate in Hz."
-        },
-        "screenframes.audioChannels": {
-          "type": "number",
-          "enum": [
-            1,
-            2
-          ],
-          "default": 1,
-          "description": "Number of audio channels (1 = mono, 2 = stereo)."
-        },
-        "screenframes.recordSelections": {
-          "type": "boolean",
-          "default": true,
-          "description": "Record cursor positions and text selection ranges with timestamps."
-        },
-        "screenframes.recordViewport": {
-          "type": "boolean",
-          "default": true,
-          "description": "Record visible editor line ranges (scrolling) with timestamps."
-        },
-        "screenframes.autoExportDiffFrames": {
-          "type": "boolean",
-          "default": true,
-          "description": "Automatically generate frames.json (grouped diff keyframes for highlight.js / video rendering) when stopping a recording."
         },
         "screenframes.diffFrameIdleGapMs": {
           "type": "number",

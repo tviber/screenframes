@@ -1,6 +1,9 @@
 import * as vscode from 'vscode';
 import type { AudioFormat } from './core/types';
 
+export const DEFAULT_AUDIO_SAMPLE_RATE = 48000;
+export const DEFAULT_AUDIO_CHANNELS = 1;
+
 export interface ScreenFramesConfig {
   outputDir: string;
   recordingScope: 'visited' | 'activeFileOnly';
@@ -8,11 +11,6 @@ export interface ScreenFramesConfig {
   ffmpegPath: string;
   audioDevice: string;
   audioFormat: AudioFormat;
-  audioSampleRate: number;
-  audioChannels: number;
-  recordSelections: boolean;
-  recordViewport: boolean;
-  autoExportDiffFrames: boolean;
   diffFrameIdleGapMs: number;
 }
 
@@ -28,12 +26,6 @@ export function getConfig(): ScreenFramesConfig {
   const rawFormat = cfg.get<string>('audioFormat', 'wav') as AudioFormat;
   const audioFormat: AudioFormat = VALID_AUDIO_FORMATS.has(rawFormat) ? rawFormat : 'wav';
 
-  const rawRate = cfg.get<number>('audioSampleRate', 48000);
-  const audioSampleRate = [16000, 44100, 48000].includes(rawRate) ? rawRate : 48000;
-
-  const rawChannels = cfg.get<number>('audioChannels', 1);
-  const audioChannels = rawChannels === 2 ? 2 : 1;
-
   const rawIdleGap = cfg.get<number>('diffFrameIdleGapMs', 800);
   const diffFrameIdleGapMs =
     typeof rawIdleGap === 'number' && Number.isFinite(rawIdleGap)
@@ -47,11 +39,6 @@ export function getConfig(): ScreenFramesConfig {
     ffmpegPath: cfg.get<string>('ffmpegPath', '').trim(),
     audioDevice: cfg.get<string>('audioDevice', 'default').trim() || 'default',
     audioFormat,
-    audioSampleRate,
-    audioChannels,
-    recordSelections: cfg.get<boolean>('recordSelections', true),
-    recordViewport: cfg.get<boolean>('recordViewport', true),
-    autoExportDiffFrames: cfg.get<boolean>('autoExportDiffFrames', true),
     diffFrameIdleGapMs
   };
 }

@@ -52,14 +52,41 @@ function cloneVisibleRanges(ranges: readonly LineRange[] | undefined): LineRange
   }));
 }
 
+/**
+ * Reconstructs the pre-frame source text from `frame.lines` so `frames.json`
+ * does not need to store a duplicate `previousContent` copy on every frame.
+ */
+export function getFramePreviousContent(frame: DiffFrame): string {
+  if (frame.reason === 'initial') {
+    return frame.content;
+  }
+  const prevLines = frame.lines.filter((line) => line.type !== 'added').map((line) => line.text);
+  const trailingNewline = frame.content.endsWith('\n') ? '\n' : '';
+  return prevLines.length > 0 ? prevLines.join('\n') + trailingNewline : '';
+}
+
+/**
+ * Lazily formats a standard unified diff patch for a frame when needed by UI or tools.
+ */
+export function formatFrameUnifiedDiff(frame: DiffFrame): string {
+  if (frame.reason === 'initial') {
+    return '';
+  }
+  const previousContent = getFramePreviousContent(frame);
+  if (previousContent === frame.content) {
+    return '';
+  }
+  return createTwoFilesPatch(frame.path, frame.path, previousContent, frame.content, 'before', 'after', {
+    context: 3
+  });
+}
+
 function computeLineDiff(
-  filePath: string,
   previousContent: string,
   content: string,
   isInitial: boolean
 ): {
   lines: DiffLine[];
-  unifiedDiff: string;
   changedLineNumbers: { added: number[]; modified: number[] };
   removedLineCount: number;
 } {
@@ -77,7 +104,6 @@ function computeLineDiff(
     }));
     return {
       lines,
-      unifiedDiff: '',
       changedLineNumbers: { added: [], modified: [] },
       removedLineCount: 0
     };
@@ -90,7 +116,7 @@ function computeLineDiff(
   let oldLine = 1;
   let newLine = 1;
   let removedLineCount = 0;
-  let sawRemovedInHunk = false;
+  let pendingRemovedInHunk = 0;
 
   for (const part of parts) {
     const partLines = splitChangeLines(part.value);
@@ -105,7 +131,7 @@ function computeLineDiff(
         oldLine++;
         removedLineCount++;
       }
-      sawRemovedInHunk = true;
+      pendingRemovedInHunk += partLines.length;
     } else if (part.added) {
       for (const text of partLines) {
         lines.push({
@@ -114,14 +140,15 @@ function computeLineDiff(
           newLineNumber: newLine,
           text
         });
-        if (sawRemovedInHunk) {
+        if (pendingRemovedInHunk > 0) {
           modified.push(newLine);
+          pendingRemovedInHunk--;
         } else {
           added.push(newLine);
         }
         newLine++;
       }
-      sawRemovedInHunk = false;
+      pendingRemovedInHunk = 0;
     } else {
       for (const text of partLines) {
         lines.push({
@@ -133,29 +160,17 @@ function computeLineDiff(
         oldLine++;
         newLine++;
       }
-      sawRemovedInHunk = false;
+      pendingRemovedInHunk = 0;
     }
   }
 
-  const unifiedDiff =
-    previousContent === content
-      ? ''
-      : createTwoFilesPatch(filePath, filePath, previousContent, content, 'before', 'after', {
-          context: 3
-        });
-
   return {
     lines,
-    unifiedDiff,
     changedLineNumbers: { added, modified },
     removedLineCount
   };
 }
 
-/**
- * Generates grouped DiffFrame keyframes from a RecordingDocument for downstream
- * highlight.js rendering, video generation, and frame-by-frame inspection.
- */
 export function buildDiffFrames(
   recording: RecordingDocument,
   options: BuildDiffFramesOptions = {}
@@ -198,7 +213,6 @@ export function buildDiffFrames(
         : (lastEmittedContent[params.fileId] ?? recFile.initialContent);
 
     const diffResult = computeLineDiff(
-      recFile.path,
       prevContent,
       currentContent,
       params.reason === 'initial'
@@ -218,8 +232,6 @@ export function buildDiffFrames(
       languageId: recFile.languageId,
       hljsLanguage: recFile.hljsLanguage,
       content: currentContent,
-      previousContent: prevContent,
-      unifiedDiff: diffResult.unifiedDiff,
       lines: diffResult.lines,
       changedLineNumbers: diffResult.changedLineNumbers,
       removedLineCount: diffResult.removedLineCount,

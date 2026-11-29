@@ -235,6 +235,31 @@ export interface BuildFfmpegArgsOptions {
 }
 
 /**
+ * Resolves a configured audio device identifier for the target platform.
+ * On Windows, DirectShow has no literal "default" device, so we resolve it
+ * to the first detected audio input device.
+ */
+export async function resolveAudioDeviceForPlatform(
+  ffmpegPath: string,
+  configuredDevice: string,
+  platform: NodeJS.Platform = process.platform,
+  discoverDevices: (ffmpeg: string, plat: NodeJS.Platform) => Promise<AudioDevice[]> = listAudioDevices
+): Promise<string> {
+  const trimmed = configuredDevice?.trim() || 'default';
+  if (platform !== 'win32' || trimmed.toLowerCase() !== 'default') {
+    return trimmed;
+  }
+
+  const devices = await discoverDevices(ffmpegPath, platform);
+  if (devices.length === 0) {
+    throw new Error(
+      'No Windows DirectShow microphone was found. Connect a microphone or run "ScreenFrames: Select Microphone" to pick a device.'
+    );
+  }
+  return devices[0].id;
+}
+
+/**
  * Builds cross-platform FFmpeg arguments for microphone capture.
  * Output options (-ac, -ar, -c:a) are always placed AFTER -i so FFmpeg
  * resamples cleanly from any microphone's native hardware rate.
@@ -252,6 +277,11 @@ export function buildFfmpegArgs(options: BuildFfmpegArgsOptions): string[] {
       args.push('-f', 'pulse', '-i', device);
       break;
     case 'win32':
+      if (device.toLowerCase() === 'default') {
+        throw new Error(
+          'DirectShow on Windows does not support "default" as a device name. Resolve or select a specific microphone first.'
+        );
+      }
       args.push('-f', 'dshow', '-i', `audio=${device}`);
       break;
     default:

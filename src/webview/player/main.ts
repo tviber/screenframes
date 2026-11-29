@@ -1,10 +1,8 @@
-import hljs from 'highlight.js/lib/common';
 import { RecordingReplayer } from '../../core/replayer';
-import type {
-  DiffFrame,
-  DiffFramesDocument,
-  RecordingDocument
-} from '../../core/types';
+import type { DiffFramesDocument, RecordingDocument } from '../../core/types';
+import { DiffView } from './diffView';
+import { LiveView } from './liveView';
+import { escapeHtml, formatTimeMs } from './utils';
 
 declare function acquireVsCodeApi(): {
   postMessage(message: unknown): void;
@@ -26,75 +24,6 @@ type HostMessage = LoadMessage | DiffFramesUpdatedMessage;
 
 const vscodeApi = acquireVsCodeApi();
 
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function formatTimeMs(ms: number): string {
-  const clamped = Math.max(0, ms);
-  const totalSeconds = Math.floor(clamped / 1000);
-  const tenths = Math.floor((clamped % 1000) / 100);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${tenths}`;
-}
-
-/**
- * Highlights a full source string with highlight.js and splits it into per-line HTML
- * while balancing open <span> tags across line breaks.
- */
-function highlightLinesHtml(code: string, hljsLanguage: string): string[] {
-  let highlighted: string;
-  if (hljsLanguage && hljsLanguage !== 'plaintext' && hljs.getLanguage(hljsLanguage)) {
-    highlighted = hljs.highlight(code, { language: hljsLanguage, ignoreIllegals: true }).value;
-  } else {
-    highlighted = escapeHtml(code);
-  }
-
-  const lines: string[] = [];
-  const openSpanStack: string[] = [];
-  let currentLine = '';
-  let i = 0;
-
-  while (i < highlighted.length) {
-    const ch = highlighted[i];
-    if (ch === '\n') {
-      const closing = '</span>'.repeat(openSpanStack.length);
-      lines.push(currentLine + closing);
-      currentLine = openSpanStack.join('');
-      i++;
-      continue;
-    }
-
-    if (ch === '<') {
-      const closeIdx = highlighted.indexOf('>', i);
-      if (closeIdx !== -1) {
-        const tag = highlighted.slice(i, closeIdx + 1);
-        if (tag.startsWith('</span')) {
-          if (openSpanStack.length > 0) {
-            openSpanStack.pop();
-          }
-        } else if (tag.startsWith('<span') && !tag.endsWith('/>')) {
-          openSpanStack.push(tag);
-        }
-        currentLine += tag;
-        i = closeIdx + 1;
-        continue;
-      }
-    }
-
-    currentLine += ch;
-    i++;
-  }
-
-  lines.push(currentLine + '</span>'.repeat(openSpanStack.length));
-  return lines;
-}
-
 class PlayerApp {
   private readonly root: HTMLElement;
   private recording?: RecordingDocument;
@@ -104,7 +33,6 @@ class PlayerApp {
   private audioEl?: HTMLAudioElement;
 
   private mode: 'live' | 'diff' = 'live';
-  private diffRenderMode: 'lines' | 'unified' = 'lines';
   private autoScroll = true;
   private selectedFileIdOverride: string | null = null;
   private selectedFrameIndex = 0;
@@ -116,10 +44,8 @@ class PlayerApp {
   private rafId: number | null = null;
   private lastRafTimestamp = 0;
 
-  private cachedHighlightKey = '';
-  private cachedHighlightLines: string[] = [];
-  private cachedDiffHighlightKey = '';
-  private cachedDiffLines: string[] = [];
+  private lastTimeDisplayText = '';
+  private lastMarkerBannerKey = '';
 
   private scrubberEl?: HTMLInputElement;
   private timeDisplayEl?: HTMLElement;
@@ -128,10 +54,8 @@ class PlayerApp {
   private markerBannerEl?: HTMLElement;
   private liveViewEl?: HTMLElement;
   private diffViewEl?: HTMLElement;
-  private fileTabsEl?: HTMLElement;
-  private codeScrollEl?: HTMLElement;
-  private frameListEl?: HTMLElement;
-  private diffDetailEl?: HTMLElement;
+  private liveView?: LiveView;
+  private diffView?: DiffView;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -141,7 +65,7 @@ class PlayerApp {
         this.load(msg.recording, msg.diffFrames, msg.audioSrc);
       } else if (msg?.type === 'diffFramesUpdated') {
         this.diffFrames = msg.diffFrames;
-        this.cachedDiffHighlightKey = '';
+        this.diffView?.invalidate();
         this.renderViewModeContent();
       }
     });
@@ -183,8 +107,8 @@ class PlayerApp {
     this.currentTimeMs = 0;
     this.selectedFileIdOverride = null;
     this.selectedFrameIndex = 0;
-    this.cachedHighlightKey = '';
-    this.cachedDiffHighlightKey = '';
+    this.lastTimeDisplayText = '';
+    this.lastMarkerBannerKey = '';
 
     this.buildShell();
     this.renderAtTime(0);
@@ -286,46 +210,60 @@ class PlayerApp {
     this.markerBannerEl = this.root.querySelector('#sf-marker-banner') as HTMLElement;
     this.liveViewEl = this.root.querySelector('#sf-live-view') as HTMLElement;
     this.diffViewEl = this.root.querySelector('#sf-diff-view') as HTMLElement;
-    this.fileTabsEl = this.root.querySelector('#sf-file-tabs') as HTMLElement;
-    this.codeScrollEl = this.root.querySelector('#sf-code-scroll') as HTMLElement;
-    this.frameListEl = this.root.querySelector('#sf-frame-list') as HTMLElement;
-    this.diffDetailEl = this.root.querySelector('#sf-diff-detail') as HTMLElement;
 
-    // Position marker dots via CSSOM (no inline style attributes needed for strict CSP)
-    const markerButtons = this.root.querySelectorAll<HTMLButtonElement>('.sf-marker-dot');
-    markerButtons.forEach((btn) => {
+    const fileTabsEl = this.root.querySelector('#sf-file-tabs') as HTMLElement;
+    const codeScrollEl = this.root.querySelector('#sf-code-scroll') as HTMLElement;
+    const frameListEl = this.root.querySelector('#sf-frame-list') as HTMLElement;
+    const diffDetailEl = this.root.querySelector('#sf-diff-detail') as HTMLElement;
+
+    this.liveView = new LiveView(fileTabsEl, codeScrollEl, (fileId) => {
+      this.selectedFileIdOverride = fileId;
+      this.renderViewModeContent();
+    });
+    this.diffView = new DiffView(frameListEl, diffDetailEl, (idx, t) => {
+      this.selectedFrameIndex = idx;
+      this.seekTo(t);
+    });
+
+    // Position marker dots via CSSOM to satisfy strict CSP without inline style attributes
+    this.root.querySelectorAll<HTMLButtonElement>('.sf-marker-dot').forEach((btn) => {
       const idx = Number(btn.dataset.markerIndex);
       const marker = rec.markers[idx];
       if (marker) {
         const pct = rec.durationMs > 0 ? (marker.t / rec.durationMs) * 100 : 0;
         btn.style.left = `${Math.min(100, Math.max(0, pct))}%`;
-        btn.addEventListener('click', () => {
-          this.seekTo(marker.t);
-        });
+        btn.addEventListener('click', () => this.seekTo(marker.t));
       }
     });
 
-    if (this.audioSrc) {
-      this.audioEl = document.createElement('audio');
-      this.audioEl.src = this.audioSrc;
-      this.audioEl.preload = 'auto';
-      this.audioEl.playbackRate = this.playbackRate;
-      this.audioEl.muted = this.isMuted;
-      this.audioEl.addEventListener('ended', () => {
-        if (!this.recording) {
-          return;
-        }
-        const offset = this.recording.audio?.startOffsetMs ?? 0;
-        const audioEndTimeline = offset + (this.audioEl?.duration ?? 0) * 1000;
-        if (audioEndTimeline >= this.recording.durationMs - 50) {
-          this.pause();
-          this.seekTo(this.recording.durationMs);
-        }
-      });
-    } else {
-      this.audioEl = undefined;
-    }
+    this.initAudio();
+    this.bindControls();
+  }
 
+  private initAudio(): void {
+    if (!this.audioSrc) {
+      this.audioEl = undefined;
+      return;
+    }
+    this.audioEl = document.createElement('audio');
+    this.audioEl.src = this.audioSrc;
+    this.audioEl.preload = 'auto';
+    this.audioEl.playbackRate = this.playbackRate;
+    this.audioEl.muted = this.isMuted;
+    this.audioEl.addEventListener('ended', () => {
+      if (!this.recording) {
+        return;
+      }
+      const offset = this.recording.audio?.startOffsetMs ?? 0;
+      const audioEndTimeline = offset + (this.audioEl?.duration ?? 0) * 1000;
+      if (audioEndTimeline >= this.recording.durationMs - 50) {
+        this.pause();
+        this.seekTo(this.recording.durationMs);
+      }
+    });
+  }
+
+  private bindControls(): void {
     this.root.querySelector('#sf-btn-export')?.addEventListener('click', () => {
       vscodeApi.postMessage({ type: 'exportDiffFrames' });
     });
@@ -363,9 +301,13 @@ class PlayerApp {
     const autoScrollInput = this.root.querySelector('#sf-autoscroll') as HTMLInputElement;
     autoScrollInput.addEventListener('change', () => {
       this.autoScroll = autoScrollInput.checked;
+      if (this.autoScroll) {
+        this.liveView?.resetAutoScroll();
+        this.renderViewModeContent();
+      }
     });
 
-    this.playBtnEl.addEventListener('click', () => this.togglePlay());
+    this.playBtnEl?.addEventListener('click', () => this.togglePlay());
     this.root.querySelector('#sf-btn-prev-frame')?.addEventListener('click', () => {
       this.jumpRelativeFrame(-1);
     });
@@ -373,7 +315,7 @@ class PlayerApp {
       this.jumpRelativeFrame(1);
     });
 
-    this.scrubberEl.addEventListener('input', () => {
+    this.scrubberEl?.addEventListener('input', () => {
       if (!this.scrubberEl) {
         return;
       }
@@ -552,7 +494,11 @@ class PlayerApp {
       this.scrubberEl.value = String(Math.round(timeMs));
     }
     if (this.timeDisplayEl) {
-      this.timeDisplayEl.textContent = `${formatTimeMs(timeMs)} / ${formatTimeMs(this.recording.durationMs)}`;
+      const nextText = `${formatTimeMs(timeMs)} / ${formatTimeMs(this.recording.durationMs)}`;
+      if (nextText !== this.lastTimeDisplayText) {
+        this.lastTimeDisplayText = nextText;
+        this.timeDisplayEl.textContent = nextText;
+      }
     }
     this.renderViewModeContent();
   }
@@ -564,229 +510,25 @@ class PlayerApp {
 
     const state = this.replayer.getStateAt(this.currentTimeMs);
     if (this.markerBannerEl) {
-      if (state.lastMarker) {
-        this.markerBannerEl.hidden = false;
-        this.markerBannerEl.textContent = `⚑ ${state.lastMarker.label} (${formatTimeMs(state.lastMarker.t)})`;
-      } else {
-        this.markerBannerEl.hidden = true;
+      const nextBannerKey = state.lastMarker
+        ? `⚑ ${state.lastMarker.label} (${formatTimeMs(state.lastMarker.t)})`
+        : '';
+      if (nextBannerKey !== this.lastMarkerBannerKey) {
+        this.lastMarkerBannerKey = nextBannerKey;
+        if (nextBannerKey) {
+          this.markerBannerEl.hidden = false;
+          this.markerBannerEl.textContent = nextBannerKey;
+        } else {
+          this.markerBannerEl.hidden = true;
+        }
       }
     }
 
     if (this.mode === 'live') {
-      this.renderLiveState(state);
-    } else {
-      this.renderDiffView();
+      this.liveView?.render(state, this.selectedFileIdOverride, this.autoScroll);
+    } else if (this.diffFrames) {
+      this.diffView?.render(this.diffFrames, this.selectedFrameIndex);
     }
-  }
-
-  private renderLiveState(state: ReturnType<RecordingReplayer['getStateAt']>): void {
-    if (!this.fileTabsEl || !this.codeScrollEl) {
-      return;
-    }
-
-    const openFiles = Object.values(state.files).filter((f) => f.isOpen);
-    const displayFileId =
-      (this.selectedFileIdOverride && state.files[this.selectedFileIdOverride]?.isOpen
-        ? this.selectedFileIdOverride
-        : state.activeFileId) ?? openFiles[0]?.fileId ?? null;
-
-    this.fileTabsEl.innerHTML = openFiles
-      .map((f) => {
-        const activeClass = f.fileId === displayFileId ? 'is-active' : '';
-        return `<button class="sf-file-tab ${activeClass}" data-file-id="${escapeHtml(f.fileId)}">${escapeHtml(f.path)}</button>`;
-      })
-      .join('');
-
-    this.fileTabsEl.querySelectorAll<HTMLButtonElement>('.sf-file-tab').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.selectedFileIdOverride = btn.dataset.fileId ?? null;
-        this.renderViewModeContent();
-      });
-    });
-
-    if (!displayFileId || !state.files[displayFileId]) {
-      this.codeScrollEl.innerHTML = '<div class="sf-loading">No open file at this timestamp.</div>';
-      return;
-    }
-
-    const file = state.files[displayFileId];
-    const cacheKey = `${file.fileId}:${file.hljsLanguage}:${file.content}`;
-    if (this.cachedHighlightKey !== cacheKey) {
-      this.cachedHighlightKey = cacheKey;
-      this.cachedHighlightLines = highlightLinesHtml(file.content, file.hljsLanguage);
-    }
-
-    const activeLines = new Set<number>();
-    const cursorLineCol = new Map<number, number>();
-    for (const sel of file.selections) {
-      activeLines.add(sel.active.line);
-      if (!cursorLineCol.has(sel.active.line)) {
-        cursorLineCol.set(sel.active.line, sel.active.character);
-      }
-    }
-
-    const viewportLines = new Set<number>();
-    for (const vr of file.visibleRanges) {
-      for (let line = vr.startLine; line <= vr.endLine; line++) {
-        viewportLines.add(line);
-      }
-    }
-
-    const rowsHtml = this.cachedHighlightLines
-      .map((lineHtml, idx) => {
-        const classes = ['sf-code-row'];
-        if (activeLines.has(idx)) {
-          classes.push('is-active-line');
-        }
-        if (viewportLines.has(idx)) {
-          classes.push('is-viewport-line');
-        }
-        const col = cursorLineCol.get(idx);
-        const cursorBadge =
-          col !== undefined ? `<span class="sf-cursor-pill">Ln ${idx + 1}, Col ${col + 1}</span>` : '';
-        return `<tr class="${classes.join(' ')}" data-line="${idx}"><td class="sf-gutter">${idx + 1}</td><td class="sf-code-cell">${lineHtml || '&nbsp;'}${cursorBadge}</td></tr>`;
-      })
-      .join('');
-
-    this.codeScrollEl.innerHTML = `<table class="sf-code-table"><tbody>${rowsHtml}</tbody></table>`;
-
-    if (this.autoScroll && file.visibleRanges.length > 0) {
-      const targetLine = file.visibleRanges[0].startLine;
-      const targetRow = this.codeScrollEl.querySelector<HTMLElement>(
-        `tr[data-line="${targetLine}"]`
-      );
-      if (targetRow) {
-        targetRow.scrollIntoView({ block: 'start' });
-      }
-    }
-  }
-
-  private renderDiffView(): void {
-    if (!this.diffFrames || !this.frameListEl || !this.diffDetailEl) {
-      return;
-    }
-
-    const frames = this.diffFrames.frames;
-    if (frames.length === 0) {
-      this.frameListEl.innerHTML = '';
-      this.diffDetailEl.innerHTML = '<div class="sf-loading">No diff frames generated.</div>';
-      return;
-    }
-
-    this.selectedFrameIndex = Math.max(0, Math.min(this.selectedFrameIndex, frames.length - 1));
-
-    this.frameListEl.innerHTML = frames
-      .map((frame, idx) => {
-        const selectedClass = idx === this.selectedFrameIndex ? 'is-selected' : '';
-        const addCount =
-          frame.changedLineNumbers.added.length + frame.changedLineNumbers.modified.length;
-        const label = frame.markerLabel ? `${frame.reason}: ${frame.markerLabel}` : frame.reason;
-        return `
-          <button class="sf-frame-item ${selectedClass}" data-frame-idx="${idx}">
-            <div class="sf-frame-item-top">
-              <span>#${frame.index} ${escapeHtml(label)}</span>
-              <span>${formatTimeMs(frame.t)}</span>
-            </div>
-            <div class="sf-frame-item-sub">
-              <span>${escapeHtml(frame.path)}</span>
-              <span>+${addCount} / -${frame.removedLineCount}</span>
-            </div>
-          </button>
-        `;
-      })
-      .join('');
-
-    this.frameListEl.querySelectorAll<HTMLButtonElement>('.sf-frame-item').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.frameIdx);
-        if (Number.isFinite(idx) && frames[idx]) {
-          this.selectedFrameIndex = idx;
-          this.seekTo(frames[idx].t);
-        }
-      });
-    });
-
-    const frame = frames[this.selectedFrameIndex];
-    this.renderDiffFrameDetail(frame);
-  }
-
-  private renderDiffFrameDetail(frame: DiffFrame): void {
-    if (!this.diffDetailEl) {
-      return;
-    }
-
-    let bodyHtml = '';
-    if (this.diffRenderMode === 'unified') {
-      const patchText = frame.unifiedDiff || '(No changes in this frame)';
-      const patchLines = highlightLinesHtml(patchText, 'diff');
-      bodyHtml = `<table class="sf-code-table"><tbody>${patchLines
-        .map(
-          (lineHtml, idx) =>
-            `<tr class="sf-code-row"><td class="sf-gutter">${idx + 1}</td><td class="sf-code-cell">${lineHtml || '&nbsp;'}</td></tr>`
-        )
-        .join('')}</tbody></table>`;
-    } else {
-      const cacheKey = `${frame.index}:${frame.hljsLanguage}:${frame.content}:${frame.previousContent}`;
-      if (this.cachedDiffHighlightKey !== cacheKey) {
-        this.cachedDiffHighlightKey = cacheKey;
-        const currHighlighted = highlightLinesHtml(frame.content, frame.hljsLanguage);
-        const prevHighlighted = highlightLinesHtml(frame.previousContent, frame.hljsLanguage);
-        const modifiedSet = new Set(frame.changedLineNumbers.modified);
-
-        this.cachedDiffLines = frame.lines.map((line) => {
-          let rowClass = 'sf-code-row';
-          let sign = ' ';
-          let lineNo = '';
-          let codeHtml = escapeHtml(line.text);
-
-          if (line.type === 'added') {
-            const isMod = line.newLineNumber !== null && modifiedSet.has(line.newLineNumber);
-            rowClass += isMod ? ' is-modified' : ' is-added';
-            sign = '+';
-            lineNo = String(line.newLineNumber ?? '');
-            if (line.newLineNumber !== null && currHighlighted[line.newLineNumber - 1] !== undefined) {
-              codeHtml = currHighlighted[line.newLineNumber - 1];
-            }
-          } else if (line.type === 'removed') {
-            rowClass += ' is-removed';
-            sign = '-';
-            lineNo = String(line.oldLineNumber ?? '');
-            if (line.oldLineNumber !== null && prevHighlighted[line.oldLineNumber - 1] !== undefined) {
-              codeHtml = prevHighlighted[line.oldLineNumber - 1];
-            }
-          } else {
-            lineNo = String(line.newLineNumber ?? line.oldLineNumber ?? '');
-            if (line.newLineNumber !== null && currHighlighted[line.newLineNumber - 1] !== undefined) {
-              codeHtml = currHighlighted[line.newLineNumber - 1];
-            }
-          }
-
-          return `<tr class="${rowClass}"><td class="sf-gutter">${lineNo}</td><td class="sf-gutter-sign">${sign}</td><td class="sf-code-cell">${codeHtml || '&nbsp;'}</td></tr>`;
-        });
-      }
-
-      bodyHtml = `<table class="sf-code-table"><tbody>${this.cachedDiffLines.join('')}</tbody></table>`;
-    }
-
-    this.diffDetailEl.innerHTML = `
-      <div class="sf-diff-subheader">
-        <span><strong>${escapeHtml(frame.path)}</strong> · ${escapeHtml(frame.hljsLanguage)} · ${formatTimeMs(frame.t)} → ${formatTimeMs(frame.endT)}</span>
-        <div class="sf-mode-tabs">
-          <button id="sf-diff-lines-btn" class="sf-btn ${this.diffRenderMode === 'lines' ? '' : 'sf-btn-secondary'}">Highlighted Lines</button>
-          <button id="sf-diff-unified-btn" class="sf-btn ${this.diffRenderMode === 'unified' ? '' : 'sf-btn-secondary'}">Unified Diff</button>
-        </div>
-      </div>
-      <div class="sf-code-scroll">${bodyHtml}</div>
-    `;
-
-    this.diffDetailEl.querySelector('#sf-diff-lines-btn')?.addEventListener('click', () => {
-      this.diffRenderMode = 'lines';
-      this.renderDiffFrameDetail(frame);
-    });
-    this.diffDetailEl.querySelector('#sf-diff-unified-btn')?.addEventListener('click', () => {
-      this.diffRenderMode = 'unified';
-      this.renderDiffFrameDetail(frame);
-    });
   }
 }
 

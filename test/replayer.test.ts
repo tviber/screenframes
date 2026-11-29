@@ -17,7 +17,7 @@ function makeRecording(): RecordingDocument {
     editor: {
       name: 'Visual Studio Code',
       version: '1.90.0',
-      extensionVersion: '0.1.0',
+      extensionVersion: '0.0.1',
       platform: 'darwin'
     },
     initialActiveFileId: 'file-1',

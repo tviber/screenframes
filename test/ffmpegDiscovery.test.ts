@@ -8,7 +8,8 @@ import {
   parseDirectShowDevices,
   parsePulseSources,
   readWavDurationMs,
-  readWavDurationMsFromBuffer
+  readWavDurationMsFromBuffer,
+  resolveAudioDeviceForPlatform
 } from '../src/audio/ffmpegDiscovery';
 
 function createWavBufferWithListChunk(options: {
@@ -130,6 +131,32 @@ Error opening input file .
     });
     expect(winM4a).toContain('audio=Blue Yeti');
     expect(winM4a).toContain('aac');
+
+    expect(() =>
+      buildFfmpegArgs({
+        platform: 'win32',
+        device: 'default',
+        format: 'wav',
+        sampleRate: 48000,
+        channels: 1,
+        outputPath: 'C:\\rec\\audio.wav'
+      })
+    ).toThrow(/DirectShow/i);
+  });
+
+  it('resolves Windows default microphone to the first discovered DirectShow device', async () => {
+    const resolved = await resolveAudioDeviceForPlatform('ffmpeg', 'default', 'win32', async () => [
+      { id: 'Microphone (Realtek Audio)', name: 'Microphone (Realtek Audio)' },
+      { id: 'Blue Yeti', name: 'Blue Yeti' }
+    ]);
+    expect(resolved).toBe('Microphone (Realtek Audio)');
+
+    await expect(
+      resolveAudioDeviceForPlatform('ffmpeg', 'default', 'win32', async () => [])
+    ).rejects.toThrow(/No Windows DirectShow microphone/i);
+
+    const macDefault = await resolveAudioDeviceForPlatform('ffmpeg', 'default', 'darwin');
+    expect(macDefault).toBe('default');
   });
 
   it('walks RIFF chunks to compute exact WAV duration even when LIST/INFO precedes data', async () => {
