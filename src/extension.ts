@@ -5,6 +5,7 @@ import { findFfmpegBinary, listAudioDevices } from './audio/ffmpegDiscovery';
 import { getConfig, type ScreenFramesConfig } from './config';
 import { buildDiffFrames } from './core/diffEngine';
 import { SessionRecorder, type SessionStatusSnapshot } from './recorder/sessionRecorder';
+import { pickRecordingTarget, type RecordingTarget } from './recorder/recordingTarget';
 import {
   deleteRecording,
   listRecordings,
@@ -117,7 +118,11 @@ export function activate(context: vscode.ExtensionContext): void {
   const recorder = new SessionRecorder();
   sessionRecorder = recorder;
 
-  const treeProvider = new RecordingsTreeProvider(() => getEffectiveOutputDir(context));
+  let target: RecordingTarget | undefined;
+  let preparing = false;
+  let selectedOutputDir: string | undefined;
+  const outputDir = () => selectedOutputDir ?? getEffectiveOutputDir(context);
+  const treeProvider = new RecordingsTreeProvider(outputDir);
   const treeView = vscode.window.createTreeView('screenframes.recordings', {
     treeDataProvider: treeProvider,
     showCollapseAll: false
@@ -127,64 +132,71 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.StatusBarAlignment.Left,
     100
   );
-  recordStatusItem.command = 'screenframes.toggleRecording';
-
-  const markerStatusItem = vscode.window.createStatusBarItem(
-    vscode.StatusBarAlignment.Left,
-    99
-  );
-  markerStatusItem.command = 'screenframes.addMarker';
-  markerStatusItem.text = '$(bookmark) Marker';
-  markerStatusItem.tooltip = 'Add chapter/timestamp marker (Cmd+Alt+M / Ctrl+Alt+M)';
+  recordStatusItem.name = 'ScreenFrames Recording';
+  const stopStatusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
+  stopStatusItem.name = 'ScreenFrames Stop Recording';
+  stopStatusItem.command = 'screenframes.stopRecording';
+  stopStatusItem.text = '$(debug-stop) Stop';
+  stopStatusItem.tooltip = 'Stop and save ScreenFrames recording';
+  stopStatusItem.accessibilityInformation = { label: 'Stop and save ScreenFrames recording' };
 
   const updateStatusBar = (snapshot: SessionStatusSnapshot): void => {
-    const isRecording = snapshot.state === 'recording';
-    void vscode.commands.executeCommand('setContext', 'screenframes.isRecording', isRecording);
+    const recording = snapshot.state === 'recording';
+    const paused = snapshot.state === 'paused';
+    const idle = snapshot.state === 'idle' && !preparing;
+    void vscode.commands.executeCommand('setContext', 'screenframes.isRecording', recording);
+    void vscode.commands.executeCommand('setContext', 'screenframes.isPaused', paused);
+    void vscode.commands.executeCommand('setContext', 'screenframes.canResume', snapshot.canResume);
+    void vscode.commands.executeCommand('setContext', 'screenframes.busy', !idle);
+    void vscode.commands.executeCommand('setContext', 'screenframes.canStop', recording || paused);
 
-    if (statusTimer) {
-      clearInterval(statusTimer);
-      statusTimer = undefined;
+    if (statusTimer) clearInterval(statusTimer);
+    statusTimer = undefined;
+    const scopeLabel = target ? `Scope: ${target.label}` : 'Select a workspace, one file, or multiple files';
+    treeView.message = `${scopeLabel} · ${paused && !snapshot.canResume ? 'Save failed — Stop to retry' : preparing ? 'Preparing' : snapshot.state}`;
+    treeView.description = target?.label;
+    recordStatusItem.backgroundColor = undefined;
+    recordStatusItem.command = undefined;
+    stopStatusItem.hide();
+
+    if (idle) {
+      recordStatusItem.text = '$(record) ScreenFrames';
+      recordStatusItem.tooltip = `Start recording · ${scopeLabel}`;
+      recordStatusItem.command = 'screenframes.startRecording';
+    } else if (recording || paused) {
+      const refreshElapsed = () => {
+        const elapsed = recorder.getStatusSnapshot().elapsedMs;
+        recordStatusItem.text = paused
+          ? `$(debug-continue) Paused ${formatDurationMs(elapsed)}`
+          : `$(debug-pause) REC ${formatDurationMs(elapsed)}`;
+      };
+      refreshElapsed();
+      recordStatusItem.command = paused ? 'screenframes.resumeRecording' : 'screenframes.pauseRecording';
+      recordStatusItem.tooltip = `${paused ? 'Resume' : 'Pause'} recording · ${scopeLabel}`;
+      if (paused && !snapshot.canResume) {
+        recordStatusItem.text = '$(warning) Save failed';
+        recordStatusItem.command = 'screenframes.stopRecording';
+        recordStatusItem.tooltip = 'Retry saving ScreenFrames recording';
+      }
+      stopStatusItem.show();
+      if (recording) statusTimer = setInterval(refreshElapsed, 500);
+    } else {
+      const labels = { idle: 'Preparing…', starting: 'Starting…', pausing: 'Pausing…', resuming: 'Resuming…', stopping: 'Saving…' };
+      recordStatusItem.text = `$(sync~spin) ${labels[snapshot.state as keyof typeof labels]}`;
+      recordStatusItem.tooltip = 'ScreenFrames is processing the recording';
     }
-
-    switch (snapshot.state) {
-      case 'idle': {
-        recordStatusItem.text = '$(record) ScreenFrames';
-        recordStatusItem.tooltip = 'Start ScreenFrames recording';
-        recordStatusItem.backgroundColor = undefined;
-        markerStatusItem.hide();
-        break;
-      }
-      case 'starting': {
-        recordStatusItem.text = '$(sync~spin) Starting Mic...';
-        recordStatusItem.tooltip = 'Initializing microphone and recording session...';
-        recordStatusItem.backgroundColor = undefined;
-        markerStatusItem.hide();
-        break;
-      }
-      case 'recording': {
-        const refreshElapsed = () => {
-          const elapsed = snapshot.startPerfNow
-            ? Math.max(0, performance.now() - snapshot.startPerfNow)
-            : 0;
-          recordStatusItem.text = `$(debug-stop) REC ${formatDurationMs(elapsed)}`;
-        };
-        refreshElapsed();
-        recordStatusItem.tooltip = 'Stop ScreenFrames recording';
-        recordStatusItem.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
-        markerStatusItem.show();
-        statusTimer = setInterval(refreshElapsed, 500);
-        break;
-      }
-      case 'stopping': {
-        recordStatusItem.text = '$(sync~spin) Saving...';
-        recordStatusItem.tooltip = 'Saving recording and exporting diff frames...';
-        recordStatusItem.backgroundColor = undefined;
-        markerStatusItem.hide();
-        break;
-      }
-    }
-
+    recordStatusItem.accessibilityInformation = { label: recordStatusItem.tooltip as string };
     recordStatusItem.show();
+  };
+
+  const chooseTarget = async (): Promise<boolean> => {
+    const picked = await pickRecordingTarget();
+    if (!picked) return false;
+    target = picked;
+    selectedOutputDir = resolveOutputDir(getConfig().outputDir, target.folder?.uri.fsPath, context.globalStorageUri.fsPath);
+    treeProvider.refresh();
+    updateStatusBar(recorder.getStatusSnapshot());
+    return true;
   };
 
   updateStatusBar(recorder.getStatusSnapshot());
@@ -196,70 +208,63 @@ export function activate(context: vscode.ExtensionContext): void {
   });
 
   const startRecording = async (): Promise<void> => {
-    if (recorder.getState() !== 'idle') {
-      void vscode.window.showWarningMessage(
-        `ScreenFrames is currently ${recorder.getState()}.`
-      );
-      return;
-    }
-
-    const baseConfig = getConfig();
-    let effectiveConfig: ScreenFramesConfig = baseConfig;
-    let ffmpegPath: string | undefined;
-
-    if (baseConfig.recordAudio) {
-      const found = await findFfmpegBinary(baseConfig.ffmpegPath);
-      if (!found) {
-        const choice = await vscode.window.showWarningMessage(
-          'FFmpeg was not found, so microphone audio cannot be recorded. Install FFmpeg (e.g. brew install ffmpeg) or configure screenframes.ffmpegPath.',
-          { modal: true },
-          'Record Without Audio',
-          'Configure ffmpegPath'
-        );
-        if (choice === 'Record Without Audio') {
-          effectiveConfig = { ...baseConfig, recordAudio: false };
-        } else if (choice === 'Configure ffmpegPath') {
-          await vscode.commands.executeCommand(
-            'workbench.action.openSettings',
-            'screenframes.ffmpegPath'
-          );
-          return;
-        } else {
-          return;
-        }
-      } else {
-        ffmpegPath = found;
-      }
-    }
-
-    const folder = getPrimaryWorkspaceFolder();
-    const outputDir = resolveOutputDir(
-      effectiveConfig.outputDir,
-      folder?.uri.fsPath,
-      context.globalStorageUri.fsPath
-    );
-
+    if (recorder.getState() !== 'idle' || preparing) return;
+    preparing = true;
+    updateStatusBar(recorder.getStatusSnapshot());
     try {
+      if (!target && !await chooseTarget()) return;
+      const selectedTarget = target!;
+      // Open as documents (not editor tabs) to snapshot every selected file and reject binaries.
+      const selectedDocuments = await Promise.all(selectedTarget.files.map((uri) => vscode.workspace.openTextDocument(uri)));
+      const baseConfig = getConfig();
+      let effectiveConfig: ScreenFramesConfig = baseConfig;
+      let ffmpegPath: string | undefined;
+      if (baseConfig.recordAudio) {
+        const found = await findFfmpegBinary(baseConfig.ffmpegPath);
+        if (!found) {
+          const choice = await vscode.window.showWarningMessage(
+            'FFmpeg was not found. Install FFmpeg or configure screenframes.ffmpegPath to record microphone audio.',
+            { modal: true }, 'Record Without Audio', 'Configure ffmpegPath'
+          );
+          if (choice === 'Record Without Audio') effectiveConfig = { ...baseConfig, recordAudio: false };
+          else {
+            if (choice === 'Configure ffmpegPath') await vscode.commands.executeCommand('workbench.action.openSettings', 'screenframes.ffmpegPath');
+            return;
+          }
+        } else ffmpegPath = found;
+      }
+      selectedOutputDir = resolveOutputDir(effectiveConfig.outputDir, selectedTarget.folder?.uri.fsPath, context.globalStorageUri.fsPath);
       await recorder.start({
         config: effectiveConfig,
-        outputDir,
-        workspaceName: folder?.name,
-        workspaceRoot: folder?.uri.fsPath,
-        extensionVersion: String(context.extension.packageJSON.version ?? '0.0.2'),
+        outputDir: selectedOutputDir,
+        workspaceName: selectedTarget.folder?.name,
+        workspaceRoot: selectedTarget.folder?.uri.fsPath,
+        selection: selectedTarget.selection,
+        selectedDocuments,
+        extensionVersion: String(context.extension.packageJSON.version ?? '0.1.1'),
         ffmpegPath
       });
-      void vscode.window.setStatusBarMessage(
-        `ScreenFrames recording started${effectiveConfig.recordAudio ? ' (mic active)' : ' (code only)'}`,
-        3000
-      );
+      void vscode.window.setStatusBarMessage(`ScreenFrames recording started${effectiveConfig.recordAudio ? ' (mic active)' : ' (code only)'}`, 3000);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       void vscode.window.showErrorMessage(`Failed to start ScreenFrames recording: ${message}`);
+    } finally {
+      preparing = false;
+      updateStatusBar(recorder.getStatusSnapshot());
+    }
+  };
+
+  const changePlaybackState = async (action: 'pause' | 'resume'): Promise<void> => {
+    if (recorder.getState() !== (action === 'pause' ? 'recording' : 'paused')) return;
+    try {
+      await recorder[action]();
+    } catch (error) {
+      void vscode.window.showErrorMessage(`Unable to ${action} recording: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
 
   const stopRecording = async (): Promise<void> => {
-    if (recorder.getState() !== 'recording') {
+    if (recorder.getState() !== 'recording' && recorder.getState() !== 'paused') {
       void vscode.window.showInformationMessage('No active ScreenFrames recording to stop.');
       return;
     }
@@ -300,16 +305,27 @@ export function activate(context: vscode.ExtensionContext): void {
     recorder,
     treeView,
     recordStatusItem,
-    markerStatusItem,
+    stopStatusItem,
     statusSub,
     audioErrorSub,
+    vscode.commands.registerCommand('screenframes.selectRecordingScope', async () => {
+      if (recorder.getState() !== 'idle' || preparing) return;
+      preparing = true;
+      updateStatusBar(recorder.getStatusSnapshot());
+      try { await chooseTarget(); }
+      finally { preparing = false; updateStatusBar(recorder.getStatusSnapshot()); }
+    }),
     vscode.commands.registerCommand('screenframes.startRecording', startRecording),
+    vscode.commands.registerCommand('screenframes.pauseRecording', () => changePlaybackState('pause')),
+    vscode.commands.registerCommand('screenframes.resumeRecording', () => changePlaybackState('resume')),
     vscode.commands.registerCommand('screenframes.stopRecording', stopRecording),
     vscode.commands.registerCommand('screenframes.toggleRecording', async () => {
       if (recorder.getState() === 'idle') {
         await startRecording();
       } else if (recorder.getState() === 'recording') {
-        await stopRecording();
+        await changePlaybackState('pause');
+      } else if (recorder.getState() === 'paused') {
+        await changePlaybackState('resume');
       }
     }),
     vscode.commands.registerCommand('screenframes.addMarker', async () => {
@@ -419,7 +435,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }),
     vscode.commands.registerCommand('screenframes.openPreview', async (target?: unknown) => {
-      const resolved = await resolveTargetRecording(target, getEffectiveOutputDir(context));
+      const resolved = await resolveTargetRecording(target, outputDir());
       if (!resolved) {
         return;
       }
@@ -433,7 +449,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }),
     vscode.commands.registerCommand('screenframes.exportDiffFrames', async (target?: unknown) => {
-      const resolved = await resolveTargetRecording(target, getEffectiveOutputDir(context));
+      const resolved = await resolveTargetRecording(target, outputDir());
       if (!resolved) {
         return;
       }
@@ -461,7 +477,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }),
     vscode.commands.registerCommand('screenframes.openRecordingJson', async (target?: unknown) => {
-      const resolved = await resolveTargetRecording(target, getEffectiveOutputDir(context));
+      const resolved = await resolveTargetRecording(target, outputDir());
       if (!resolved) {
         return;
       }
@@ -469,12 +485,12 @@ export function activate(context: vscode.ExtensionContext): void {
       await vscode.window.showTextDocument(doc, { preview: false });
     }),
     vscode.commands.registerCommand('screenframes.openRecordingsFolder', async () => {
-      const outputDir = getEffectiveOutputDir(context);
-      await fs.mkdir(outputDir, { recursive: true });
-      await vscode.env.openExternal(vscode.Uri.file(outputDir));
+      const dir = outputDir();
+      await fs.mkdir(dir, { recursive: true });
+      await vscode.env.openExternal(vscode.Uri.file(dir));
     }),
     vscode.commands.registerCommand('screenframes.revealRecording', async (target?: unknown) => {
-      const resolved = await resolveTargetRecording(target, getEffectiveOutputDir(context));
+      const resolved = await resolveTargetRecording(target, outputDir());
       if (!resolved) {
         return;
       }
@@ -484,7 +500,7 @@ export function activate(context: vscode.ExtensionContext): void {
       );
     }),
     vscode.commands.registerCommand('screenframes.deleteRecording', async (target?: unknown) => {
-      const resolved = await resolveTargetRecording(target, getEffectiveOutputDir(context));
+      const resolved = await resolveTargetRecording(target, outputDir());
       if (!resolved) {
         return;
       }

@@ -10,6 +10,36 @@ describe('documentFilter', () => {
   const workspaceRoot = path.resolve('/Users/dev/project');
   const outputDir = path.join(workspaceRoot, '.screenframes');
 
+  it('restricts a selected workspace to its URI authority and directory boundary', () => {
+    const selection = { kind: 'workspace' as const, workspaceUri: 'vscode-remote://ssh-remote+one/work/app' };
+    for (const [uriString, expected] of [
+      ['vscode-remote://ssh-remote+one/work/app/src/a.ts', true],
+      ['vscode-remote://ssh-remote+one/work/app-old/a.ts', false],
+      ['vscode-remote://ssh-remote+two/work/app/a.ts', false],
+      ['file:///work/app/a.ts', false]
+    ] as const) {
+      expect(shouldTrackDocument({
+        scheme: new URL(uriString).protocol.slice(0, -1), fsPath: '/work/app/a.ts',
+        uriString, recordingScope: 'visited', selection
+      })).toBe(expected);
+    }
+  });
+
+  it('limits single/multiple selection to exact files, still excluding recording output', () => {
+    const first = `file://${workspaceRoot}/a.ts`;
+    const second = `file://${workspaceRoot}/b.ts`;
+    const output = `file://${outputDir}/recording.json`;
+    for (const fileUris of [[first], [first, second, output]]) {
+      for (const uriString of [first, second, output, `file://${workspaceRoot}/other.ts`]) {
+        expect(shouldTrackDocument({
+          scheme: 'file', fsPath: new URL(uriString).pathname, uriString,
+          outputDirFsPath: outputDir, recordingScope: 'activeFileOnly',
+          selection: { kind: 'files', fileUris }
+        })).toBe(fileUris.includes(uriString) && uriString !== output);
+      }
+    }
+  });
+
   it('allows file, untitled, vscode-remote, and vscode-vfs schemes', () => {
     for (const scheme of ['file', 'untitled', 'vscode-remote', 'vscode-vfs']) {
       expect(

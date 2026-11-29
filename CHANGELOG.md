@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.1
+
+### Added
+
+- Native recording scope picker for a workspace folder, one file, or multiple files, including multi-root workspaces and files outside a workspace.
+- Pause/resume for code, editor events, microphone capture and the recording timer. Paused time is excluded from the saved timeline and audio.
+- Cross-platform segmented microphone recording with aligned WAV, M4A, OGG and MP3 export. Audio segments remain available for retry if saving fails.
+- Session, scope picker, path normalization, pause/replay and real-FFmpeg export regression tests.
+
+### Changed
+
+- Compact two-action view toolbar: scope/start while idle, pause/stop while recording, and resume/stop while paused. Secondary actions live in the overflow menu.
+- Status bar shows a pause/resume timer and a separate stop button, using native theme colors.
+- Selected files are snapshotted at startup; edits made while paused are reconciled at the resume boundary to preserve replay correctness.
+- Recording JSON includes optional `recordingSelection` metadata; existing recordings remain compatible.
+
 ## 0.0.2
 
 ### Added

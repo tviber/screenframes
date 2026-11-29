@@ -2,7 +2,7 @@
   "name": "screenframes",
   "displayName": "ScreenFrames",
   "description": "Record code & Markdown walkthroughs with initial source, timestamped diffs, and microphone audio for downstream rendering",
-  "version": "0.0.2",
+  "version": "0.1.1",
   "publisher": "naiij",
   "license": "MIT",
   "repository": {
@@ -35,12 +35,32 @@
       {
         "command": "screenframes.startRecording",
         "title": "ScreenFrames: Start Recording",
-        "icon": "$(record)"
+        "icon": "$(record)",
+        "enablement": "!screenframes.busy"
+      },
+      {
+        "command": "screenframes.selectRecordingScope",
+        "title": "ScreenFrames: Select Recording Scope",
+        "icon": "$(files)",
+        "enablement": "!screenframes.busy"
+      },
+      {
+        "command": "screenframes.pauseRecording",
+        "title": "ScreenFrames: Pause Recording",
+        "icon": "$(debug-pause)",
+        "enablement": "screenframes.isRecording"
+      },
+      {
+        "command": "screenframes.resumeRecording",
+        "title": "ScreenFrames: Resume Recording",
+        "icon": "$(debug-continue)",
+        "enablement": "screenframes.canResume"
       },
       {
         "command": "screenframes.stopRecording",
         "title": "ScreenFrames: Stop Recording",
-        "icon": "$(debug-stop)"
+        "icon": "$(debug-stop)",
+        "enablement": "screenframes.canStop"
       },
       {
         "command": "screenframes.toggleRecording",
@@ -49,7 +69,8 @@
       {
         "command": "screenframes.addMarker",
         "title": "ScreenFrames: Add Marker / Chapter",
-        "icon": "$(bookmark)"
+        "icon": "$(bookmark)",
+        "enablement": "screenframes.isRecording"
       },
       {
         "command": "screenframes.selectAudioDevice",
@@ -120,35 +141,66 @@
     "viewsWelcome": [
       {
         "view": "screenframes.recordings",
-        "contents": "No recordings found yet.\nRecord code or Markdown walkthroughs with timestamped diffs and microphone audio.\n[Start Recording](command:screenframes.startRecording)\n[Select Microphone](command:screenframes.selectAudioDevice)"
+        "when": "!screenframes.busy",
+        "contents": "Record a workspace, one file, or multiple files.\n[Start Recording](command:screenframes.startRecording)\n[Choose recording scope](command:screenframes.selectRecordingScope) · [Select microphone](command:screenframes.selectAudioDevice)"
+      },
+      {
+        "view": "screenframes.recordings",
+        "when": "screenframes.isRecording",
+        "contents": "Recording in progress. Use Pause to take a break, or Stop to save.\n[Pause Recording](command:screenframes.pauseRecording)"
+      },
+      {
+        "view": "screenframes.recordings",
+        "when": "screenframes.canResume",
+        "contents": "Recording paused. The microphone and timer are paused too.\n[Resume Recording](command:screenframes.resumeRecording)"
       }
     ],
     "menus": {
       "view/title": [
         {
-          "command": "screenframes.startRecording",
-          "when": "view == screenframes.recordings && !screenframes.isRecording",
+          "command": "screenframes.selectRecordingScope",
+          "when": "view == screenframes.recordings && !screenframes.busy",
           "group": "navigation@1"
         },
         {
-          "command": "screenframes.stopRecording",
+          "command": "screenframes.startRecording",
+          "when": "view == screenframes.recordings && !screenframes.busy",
+          "group": "navigation@2"
+        },
+        {
+          "command": "screenframes.pauseRecording",
           "when": "view == screenframes.recordings && screenframes.isRecording",
           "group": "navigation@1"
         },
         {
-          "command": "screenframes.selectAudioDevice",
-          "when": "view == screenframes.recordings",
+          "command": "screenframes.resumeRecording",
+          "when": "view == screenframes.recordings && screenframes.canResume",
+          "group": "navigation@1"
+        },
+        {
+          "command": "screenframes.stopRecording",
+          "when": "view == screenframes.recordings && screenframes.canStop",
           "group": "navigation@2"
+        },
+        {
+          "command": "screenframes.addMarker",
+          "when": "view == screenframes.recordings && screenframes.isRecording",
+          "group": "1_recording@1"
+        },
+        {
+          "command": "screenframes.selectAudioDevice",
+          "when": "view == screenframes.recordings && !screenframes.busy",
+          "group": "2_setup@1"
         },
         {
           "command": "screenframes.refreshRecordings",
           "when": "view == screenframes.recordings",
-          "group": "navigation@3"
+          "group": "3_library@1"
         },
         {
           "command": "screenframes.openRecordingsFolder",
           "when": "view == screenframes.recordings",
-          "group": "secondary@1"
+          "group": "3_library@2"
         }
       ],
       "view/item/context": [
@@ -210,7 +262,7 @@
             "Record the initial file plus any trackable file you switch to or edit during the session.",
             "Only record the file that was active when recording started."
           ],
-          "description": "Scope of files tracked during a recording session."
+          "description": "Legacy default for programmatic sessions. The recording scope picker takes precedence for interactive sessions."
         },
         "screenframes.recordAudio": {
           "type": "boolean",
