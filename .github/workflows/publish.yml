@@ -1,11 +1,18 @@
 name: Publish extension
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
   contents: read
   id-token: write
+
+concurrency:
+  group: marketplace-publish
+  cancel-in-progress: false
 
 jobs:
   publish:
@@ -17,5 +24,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run typecheck
       - run: npm test
-      - run: npx @vscode/vsce publish --oidc
+      - run: npm run build
+      - run: npx @vscode/vsce publish --oidc --skip-duplicate
