@@ -30,6 +30,7 @@ TypeScript 类型定义以 [src/core/types.ts](./src/core/types.ts) 为唯一事
 | `workspaceName` | `string?` | 工作区名称 |
 | `workspaceRoot` | `string?` | 工作区根目录路径 |
 | `recordingScope` | `"visited" \| "activeFileOnly"` | 文件跟踪范围 |
+| `recordingSelection` | `RecordingSelection?` | 0.1.1 新增的显式范围：`{ kind: "workspace", workspaceUri }` 或 `{ kind: "files", fileUris }`；旧版文件可缺省。存在时优先于 `recordingScope` |
 | `editor` | `object` | `{ name, version, extensionVersion, platform }` |
 | `audio` | `AudioTrackInfo?` | 麦克风音轨元数据（仅当开启录音时存在） |
 | `initialActiveFileId` | `string \| null` | 录制开始时 (`t = 0`) 的活动文件 ID |
@@ -59,6 +60,8 @@ TypeScript 类型定义以 [src/core/types.ts](./src/core/types.ts) 为唯一事
   audioTimeSec = Math.max(0, (t - audio.startOffsetMs) / 1000)
   ```
 - 当 `startOffsetMs > 0` 时，表示 FFmpeg 音频流首帧比代码录制基准 `t = 0` 晚 `startOffsetMs` 毫秒启动。
+- 0.1.1 的分段音频在保存时裁掉启动／停止过程、拼接有效录制片段，并以静音补齐延迟，因此新录制的 `startOffsetMs` 为 `0`。旧版偏移仍按上面的公式处理。
+- 暂停时停止麦克风采集和事件记录，`durationMs` 与所有事件时间戳均不包含暂停时长。恢复时，已跟踪文件在暂停期间的修改以恢复点的 `doc.change` 同步；暂停时直接结束不包含这些修改。音频临时片段仅在整个会话保存成功后清理，保存失败可点击 Stop 重试。
 
 ### `RecordedFile` 初始源码快照
 

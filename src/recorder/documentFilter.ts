@@ -1,4 +1,5 @@
 import * as path from 'node:path';
+import type { RecordingSelection } from '../core/types';
 
 export const ALLOWED_DOCUMENT_SCHEMES = new Set([
   'file',
@@ -32,6 +33,7 @@ export interface ShouldTrackDocumentParams {
   recordingScope: 'visited' | 'activeFileOnly';
   trackedFileIds?: ReadonlySet<string>;
   fileId?: string;
+  selection?: RecordingSelection;
 }
 
 /**
@@ -44,7 +46,7 @@ export function isInsideDirectory(targetPath: string, dirPath: string): boolean 
   const resolvedTarget = path.resolve(targetPath);
   const resolvedDir = path.resolve(dirPath);
   const rel = path.relative(resolvedDir, resolvedTarget);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
 /**
@@ -56,10 +58,24 @@ export function shouldTrackDocument(params: ShouldTrackDocumentParams): boolean 
     return false;
   }
 
-  if (scheme === 'file' && params.fsPath && params.outputDirFsPath) {
+  if (scheme !== 'untitled' && params.fsPath && params.outputDirFsPath) {
     if (isInsideDirectory(params.fsPath, params.outputDirFsPath)) {
       return false;
     }
+  }
+
+  if (params.selection) {
+    if (!params.uriString) return false;
+    if (params.selection.kind === 'files') {
+      return params.selection.fileUris.includes(params.uriString);
+    }
+    // Compare URI authorities as well as paths: remote roots can share the same fsPath.
+    const root = new URL(params.selection.workspaceUri);
+    const document = new URL(params.uriString);
+    const rootPath = decodeURIComponent(root.pathname).replace(/\/$/, '');
+    const documentPath = decodeURIComponent(document.pathname);
+    return root.protocol === document.protocol && root.host === document.host &&
+      (documentPath === rootPath || documentPath.startsWith(`${rootPath}/`));
   }
 
   if (

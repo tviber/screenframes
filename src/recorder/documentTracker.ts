@@ -5,7 +5,7 @@ import {
   createFullReplacementChange
 } from '../core/applyChanges';
 import { mapLanguageIdToHljs } from '../core/languageMap';
-import type { RecordedFile, TextChange } from '../core/types';
+import type { RecordedFile, RecordingSelection, TextChange } from '../core/types';
 import { shouldTrackDocument, toRecordedPath } from './documentFilter';
 import { sha256Hex } from './hash';
 
@@ -37,7 +37,8 @@ export class DocumentTracker {
   isTrackable(
     doc: vscode.TextDocument,
     outputDir: string,
-    recordingScope: 'visited' | 'activeFileOnly'
+    recordingScope: 'visited' | 'activeFileOnly',
+    selection?: RecordingSelection
   ): boolean {
     const uriString = doc.uri.toString();
     const existingId = this.uriToFileId.get(uriString);
@@ -47,6 +48,7 @@ export class DocumentTracker {
       uriString,
       outputDirFsPath: outputDir,
       recordingScope,
+      selection,
       trackedFileIds: this.trackedFileIds,
       fileId: existingId ?? uriString
     });
@@ -57,6 +59,18 @@ export class DocumentTracker {
     if (!this.uriToFileId.has(uriString) && this.isEligible(doc, outputDir)) {
       this.preChangeSnapshots.set(uriString, doc.getText());
     }
+  }
+
+  /** Reconcile paused edits at the resume boundary without recording intermediate keystrokes. */
+  reconcile(doc: vscode.TextDocument): { fileId: string; changes: TextChange[] } | undefined {
+    const uri = doc.uri.toString();
+    const fileId = this.uriToFileId.get(uri);
+    if (!fileId) {
+      this.preChangeSnapshots.set(uri, doc.getText());
+      return undefined;
+    }
+    if (this.shadowContents.get(fileId) === doc.getText()) return undefined;
+    return { fileId, changes: this.applyChange(fileId, [], doc.getText()) };
   }
 
   enroll(

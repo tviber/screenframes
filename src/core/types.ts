@@ -38,6 +38,10 @@ export interface LineRange {
 
 export type AudioFormat = 'wav' | 'm4a' | 'ogg' | 'mp3';
 
+export type RecordingSelection =
+  | { kind: 'workspace'; workspaceUri: string }
+  | { kind: 'files'; fileUris: string[] };
+
 export interface AudioTrackInfo {
   /** Relative filename inside the recording folder, e.g. "audio.wav" */
   file: string;
@@ -156,6 +160,8 @@ export interface RecordingDocument {
   workspaceName?: string;
   workspaceRoot?: string;
   recordingScope: 'visited' | 'activeFileOnly';
+  /** Explicit scope chosen for this session; absent in older recordings. */
+  recordingSelection?: RecordingSelection;
   editor: {
     name: string;
     version: string;
